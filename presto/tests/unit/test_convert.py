@@ -7,10 +7,10 @@ from unittest import mock
 import numpy as np
 import openff.interchange
 import openff.toolkit
-from openff.interchange.drivers import get_openmm_energies
 import pytest
 import smee
 import torch
+from openff.interchange.drivers import get_openmm_energies
 from openff.units import unit as off_unit
 
 from presto._exceptions import MoleculeParameterisationError

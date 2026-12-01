@@ -104,7 +104,7 @@ def _create_smarts(
     # that it can be traced back to the original molecule after atoms are removed
     # and the hydrogens are merged
     edit_mol = Chem.RWMol(mol_rdkit)
-    for atom in edit_mol.GetAtoms():
+    for atom in edit_mol.GetAtoms():  # type: ignore[no-untyped-call]
         if atom.GetAtomicNum() != 1:
             atom.SetAtomMapNum(_TEMPORARY_MAP_OFFSET + atom.GetIdx())
     for i, idx in enumerate(idxs):
@@ -121,7 +121,7 @@ def _create_smarts(
     # which can be expanded
     query_mol = Chem.MolFromSmarts(Chem.MolToSmarts(Chem.MergeQueryHs(edit_mol, True)))
 
-    for atom in query_mol.GetAtoms():
+    for atom in query_mol.GetAtoms():  # type: ignore[no-untyped-call]
         map_num = atom.GetAtomMapNum()
         if map_num == 0:  # an unmapped hydrogen that could not be merged
             continue
