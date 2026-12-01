@@ -904,6 +904,27 @@ class TestParamSettings:
         """Test that expand torsions is True by default."""
         settings = ParamSettings(molecule_input_type="smiles", molecules="CCO")
         assert settings.expand_torsions is True
+        assert settings.expand_torsions_max_periodicity == 4
+
+    @pytest.mark.parametrize("max_periodicity", [1, 6])
+    def test_expand_torsions_max_periodicity_valid(self, max_periodicity):
+        """Test that maximum torsion periodicities from 1 to 6 are accepted."""
+        settings = ParamSettings(
+            molecule_input_type="smiles",
+            molecules="CCO",
+            expand_torsions_max_periodicity=max_periodicity,
+        )
+        assert settings.expand_torsions_max_periodicity == max_periodicity
+
+    @pytest.mark.parametrize("max_periodicity", [0, 7])
+    def test_expand_torsions_max_periodicity_invalid(self, max_periodicity):
+        """Test that maximum torsion periodicities outside 1 to 6 are rejected."""
+        with pytest.raises(ValidationError):
+            ParamSettings(
+                molecule_input_type="smiles",
+                molecules="CCO",
+                expand_torsions_max_periodicity=max_periodicity,
+            )
 
     @given(smiles=st.sampled_from(["CCO", "CC", "C", "CCCC", "c1ccccc1"]))
     @hypothesis_settings(max_examples=5)

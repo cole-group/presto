@@ -17,6 +17,7 @@
 
 ### Features
 
+- Add the `expand_torsions_max_periodicity` setting (default 4, up to 6), the highest periodicity that `expand_torsions` makes present on every proper torsion.
 - Restrain the equilibrium value of each linearised angle to its initial value with the restraint from AMBER ff15ipq, weighted by the new `linear_angle_equilibrium_regularisation` training setting (default 1000, 0 to turn off). Without it, the angles around planar centres such as carbonyl and aromatic carbons drifted to sums far from 360°, so the parameters transferred badly. This changes fits that use the default settings. See [Angle equilibrium restraint](concepts/loss-function.md#angle-equilibrium-restraint).
 - Add the `mm_md_torsion_restrained_torsion_minimisation` sampling protocol. It runs the same pipeline as `mm_md_metadynamics_torsion_minimisation`, but restrains each rotatable torsion to its value in the starting conformer instead of applying a metadynamics bias, so sampling stays near the conformers you supply with `starting_conformers`. The restraint strength is set by `md_torsion_restraint_force_constant`, and the protocol warns when used without `starting_conformers`. See [the protocol's documentation](concepts/sampling-protocols.md#mm_md_torsion_restrained_torsion_minimisation).
 - Allow lists of training and testing sampling protocols. Datasets are generated one protocol after another and fitted jointly, with each dataset's loss weighted by the new `dataset_weight` setting (normalised over all datasets). Combined and per-dataset losses are written to `metrics.txt` and TensorBoard, and `presto analyse` writes combined plots plus per-dataset plots under `plots/train_dataset_<k>/` and `plots/test_dataset_<k>/`. See [Multiple datasets](concepts/sampling-protocols.md#multiple-datasets). The `presto train` CLI still takes one training and one testing protocol; use `presto train-from-yaml` or the Python API for more.
@@ -25,6 +26,7 @@
 
 ### Fixes
 
+- Expanding the torsions of the initial force field (`expand_torsions`, on by default) no longer changes their energies. It discarded `idivf` without dividing `k` by it, so in Sage 2.3.0 the t93 (C-O-H) and t95 (ether) barriers were 3x too high, and it dropped terms with periodicities above 4 (t155, t156) or repeated periodicities (t25, t26). Every existing term is now kept, with `k` divided by `idivf`, and only the missing periodicities are added. This changes fits of molecules with these torsions, through both the generic parameters and the starting values and regularisation targets of the bespoke torsions copied from them.
 - Conformers with NaN reference energies or forces are masked out of the loss, so they no longer make the loss or its gradient NaN.
 - Outlier filtering and merging work on `pre_computed` datasets without weight columns.
 - Fix the Levenberg-Marquardt optimiser (`optimiser: lm`), whose Hessian had been identically zero since 0.4.0 because it was computed from detached losses, so each step was a scaled gradient-descent step. The Hessian is now accumulated one molecule at a time, as the gradient is.

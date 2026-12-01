@@ -246,7 +246,11 @@ def parameterise(
             if torsion_generation_settings is not None
             else None
         )
-        off_ff = _expand_torsions(off_ff, excluded_smirks=excluded_smirks)
+        off_ff = _expand_torsions(
+            off_ff,
+            excluded_smirks=excluded_smirks,
+            max_periodicity=settings.expand_torsions_max_periodicity,
+        )
 
     # Add bespoke parameters to the force field (deduplicated across all molecules)
     bespoke_ff = add_types_to_forcefield(
@@ -324,32 +328,63 @@ def parameterise(
 
 
 def _expand_torsions(
-    ff: openff.toolkit.ForceField, excluded_smirks: list[str] | None = None
+    ff: openff.toolkit.ForceField,
+    excluded_smirks: list[str] | None = None,
+    max_periodicity: int = 4,
 ) -> openff.toolkit.ForceField:
-    """Expand the torsion potential to include K0-4 for proper torsions."""
+    """Make periodicities 1 to `max_periodicity` present on every proper torsion.
+
+    The energy of each torsion is unchanged. Every existing term is kept, including
+    repeated periodicities and periodicities above `max_periodicity`, with its `k`
+    divided by its `idivf` so that every term has an `idivf` of 1. Missing
+    periodicities are added with a `k` and phase of zero, and the terms are sorted by
+    periodicity.
+
+    Parameters with SMIRKS in `excluded_smirks` are left unchanged, as are parameters
+    with bond order interpolated `k` or without an explicit `idivf`, which cannot be
+    converted exactly.
+    """
+    if not 1 <= max_periodicity <= 6:
+        raise ValueError(
+            f"max_periodicity must be between 1 and 6, not {max_periodicity}"
+        )
+
     excluded_smirks = excluded_smirks or []
     ff_copy = copy.deepcopy(ff)
     torsion_handler = ff_copy.get_parameter_handler("ProperTorsions")
     for parameter in torsion_handler:
-        # Avoid expanding any excluded smarts
         if parameter.smirks in excluded_smirks:
             continue
-        # set the defaults
-        parameter.idivf = [1.0] * 4
-        default_k = [0 * _KCAL_PER_MOL] * 4
-        default_phase = [0 * _RADIANS] * 4
-        default_p = [1, 2, 3, 4]
-        # update the existing k values for the correct phase and p
-        for i, p in enumerate(parameter.periodicity):
-            try:
-                default_k[p - 1] = parameter.k[i]
-                default_phase[p - 1] = parameter.phase[i]
-            except IndexError:
-                continue
-        # update with new parameters
-        parameter.k = default_k
-        parameter.phase = default_phase
-        parameter.periodicity = default_p
+        if parameter.k is None or parameter.idivf is None:
+            logger.warning(
+                f"Not expanding proper torsion {parameter.id}, as it has bond order "
+                "interpolated k or no explicit idivf."
+            )
+            continue
+
+        terms = [
+            (periodicity, k / idivf, phase)
+            for periodicity, k, phase, idivf in zip(
+                parameter.periodicity,
+                parameter.k,
+                parameter.phase,
+                parameter.idivf,
+                strict=True,
+            )
+        ]
+        present = set(parameter.periodicity)
+        terms += [
+            (periodicity, 0 * _KCAL_PER_MOL, 0 * _RADIANS)
+            for periodicity in range(1, max_periodicity + 1)
+            if periodicity not in present
+        ]
+        # A stable sort, so repeated periodicities keep their original order
+        terms.sort(key=lambda term: term[0])
+
+        parameter.periodicity = [term[0] for term in terms]
+        parameter.k = [term[1] for term in terms]
+        parameter.phase = [term[2] for term in terms]
+        parameter.idivf = [1.0] * len(terms)
     return ff_copy
 
 

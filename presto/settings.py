@@ -1048,7 +1048,17 @@ class ParamSettings(_DefaultSettings):
 
     expand_torsions: bool = Field(
         True,
-        description="Whether to expand the torsion periodicities up to 4.",
+        description="Whether to make periodicities 1 to expand_torsions_max_periodicity "
+        "present on every proper torsion, so that they can all be trained. Existing "
+        "terms are kept and torsion energies are unchanged.",
+    )
+
+    expand_torsions_max_periodicity: int = Field(
+        4,
+        ge=1,
+        le=6,
+        description="The highest periodicity added to every proper torsion when "
+        "expand_torsions is True. Existing terms with higher periodicities are kept.",
     )
 
     linearise_harmonics: bool = Field(
