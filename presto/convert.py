@@ -22,7 +22,7 @@ from .create_types import (
 )
 from .load_molecules import _molecule_description
 from .msm import apply_msm_to_molecules
-from .settings import ParamSettings
+from .settings import MAX_TORSION_PERIODICITY, ParamSettings
 from .utils.typing import TorchDevice
 
 logger = loguru.logger
@@ -345,9 +345,10 @@ def _expand_torsions(
     with bond order interpolated `k` or without an explicit `idivf`, which cannot be
     converted exactly.
     """
-    if not 1 <= max_periodicity <= 6:
+    if not 1 <= max_periodicity <= MAX_TORSION_PERIODICITY:
         raise ValueError(
-            f"max_periodicity must be between 1 and 6, not {max_periodicity}"
+            f"max_periodicity must be between 1 and {MAX_TORSION_PERIODICITY}, "
+            f"not {max_periodicity}"
         )
 
     excluded_smirks = excluded_smirks or []

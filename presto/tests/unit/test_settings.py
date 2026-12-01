@@ -906,25 +906,23 @@ class TestParamSettings:
         assert settings.expand_torsions is True
         assert settings.expand_torsions_max_periodicity == 4
 
-    @pytest.mark.parametrize("max_periodicity", [1, 6])
-    def test_expand_torsions_max_periodicity_valid(self, max_periodicity):
+    @pytest.mark.parametrize(
+        ("max_periodicity", "valid"),
+        [(0, False), (1, True), (6, True), (7, False)],
+    )
+    def test_expand_torsions_max_periodicity_bounds(self, max_periodicity, valid):
         """Test that maximum torsion periodicities from 1 to 6 are accepted."""
-        settings = ParamSettings(
-            molecule_input_type="smiles",
-            molecules="CCO",
-            expand_torsions_max_periodicity=max_periodicity,
-        )
-        assert settings.expand_torsions_max_periodicity == max_periodicity
-
-    @pytest.mark.parametrize("max_periodicity", [0, 7])
-    def test_expand_torsions_max_periodicity_invalid(self, max_periodicity):
-        """Test that maximum torsion periodicities outside 1 to 6 are rejected."""
-        with pytest.raises(ValidationError):
-            ParamSettings(
-                molecule_input_type="smiles",
-                molecules="CCO",
-                expand_torsions_max_periodicity=max_periodicity,
-            )
+        kwargs = {
+            "molecule_input_type": "smiles",
+            "molecules": "CCO",
+            "expand_torsions_max_periodicity": max_periodicity,
+        }
+        if valid:
+            settings = ParamSettings(**kwargs)
+            assert settings.expand_torsions_max_periodicity == max_periodicity
+        else:
+            with pytest.raises(ValidationError):
+                ParamSettings(**kwargs)
 
     @given(smiles=st.sampled_from(["CCO", "CC", "C", "CCCC", "c1ccccc1"]))
     @hypothesis_settings(max_examples=5)
