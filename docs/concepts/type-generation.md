@@ -63,7 +63,7 @@ max_extend_distance = 0            max_extend_distance = 1
 max_extend_distance = -1: the entire molecule
 ```
 
-So every torsion about a bond has the same environment, and in a new molecule either all of them match bespoke types or none do. This reaches as far as the old scheme did on its furthest side, so the pattern is never less specific than before. At `0`, the pattern is much more specific than the bare 4-atom pattern used before. It includes all neighbours of j and k, with exact hydrogen counts and degrees.
+So every torsion about a bond has the same environment, and in a new molecule either all of them match bespoke types or none do. This reaches as far as the old scheme (`presto` 0.9.0 and earlier) did on its furthest side, so the pattern is never less specific than before. At `0`, the pattern is much more specific than the bare 4-atom pattern used before. It includes all neighbours of j and k, with exact hydrogen counts and degrees.
 
 ## How atoms are described
 
