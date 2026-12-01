@@ -69,11 +69,11 @@ So every torsion about a bond has the same environment, and in a new molecule ei
 
 Hydrogens that are not tagged are merged into their heavy atom, because this makes SMARTS matching much faster. Each heavy atom in the pattern, tagged or not, is then described as follows:
 
-- If all of its hydrogens are in the pattern, it gets an exact hydrogen count (`H2` means exactly 2 hydrogens).
-- If all of its neighbours are in the pattern, it also gets an exact degree (`X4` means exactly 4 neighbours, hydrogens included).
-- Atoms at the edge of a finite pattern, with some neighbours outside it, get only their element, aromaticity and charge.
+- It always gets its element, aromaticity, charge and exact degree (`X4` means exactly 4 neighbours, hydrogens included).
+- If all of its hydrogens are in the pattern, it also gets an exact hydrogen count (`H2` means exactly 2 hydrogens).
+- Atoms at the edge of a finite pattern, with some neighbours outside it, get no hydrogen count.
 
-The principle behind these rules is that every atom inside the pattern is described precisely, and nothing beyond the pattern is described. An edge atom's hydrogen count and degree depend on atoms outside the pattern. If we add them, the type depends on atoms further away than `max_extend_distance`. The type can then split environments that are the same within the chosen distance.
+The principle behind these rules is that every atom in the pattern is described by its own properties, but the pattern says nothing about the identity of atoms outside it. The degree is a property of the atom itself. For example, it separates an sp3 carbon from an sp2 carbon at the edge of the pattern. A hydrogen count at the edge tells you that some of the neighbours outside the pattern are hydrogens. The type then depends on atoms further away than `max_extend_distance`, and splits environments that are the same within the chosen distance.
 
 With `-1`, every atom is fully described. A whole-molecule type therefore only matches the molecule it was made for, and never part of a larger molecule. With a finite `max_extend_distance`, the exact counts stop a type from matching other, non-equivalent atoms in the same environment. For example, the type for the terminal H-C-C-H torsions of butane does not also match the central ones.
 

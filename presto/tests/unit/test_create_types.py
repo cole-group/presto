@@ -226,7 +226,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             0,
             2,
-            "[#6:1]-[#6:2]",
+            "[#6&X4:1]-[#6&X4:2]",
         ),
         # Ethane, extend 1 bond
         (
@@ -267,7 +267,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             3,
-            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6]",
+            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6&X4]",
         ),
         # Pyridine, improper torsion, extend 2 bonds
         (
@@ -275,7 +275,7 @@ class TestAddParameterWithOverwrite:
             (3, 4, 9, 5),
             2,
             7,  # Should include 1 hydrogen explicitly
-            "[#6&!H0&H1&X3]1:[#6]:[#6&!H0&H1&X3]:[#7&H0&X2:1]:[#6&H1&X3:2](:[#6&!H0&H1&X3:4]:1)-[#1:3]",
+            "[#6&!H0&H1&X3]1:[#6&X3]:[#6&!H0&H1&X3]:[#7&H0&X2:1]:[#6&H1&X3:2](:[#6&!H0&H1&X3:4]:1)-[#1:3]",
         ),
     ],
 )
@@ -413,7 +413,7 @@ class TestProperTorsionsFromCentralBond:
         smarts = _create_smarts(mol, (3, 0, 1, 2), 0, extend_from=(0, 1))
 
         assert Chem.MolFromSmarts(smarts).GetNumAtoms() == 4
-        assert smarts == "[#6:2](-[#6:3]-[#6:4])-[#1:1]"
+        assert smarts == "[#6&X4:2](-[#6&X4:3]-[#6&X4:4])-[#1:1]"
 
     def test_extend_from_central_atoms_at_one(self):
         """At 1, all neighbours of the central atoms are included and described."""
@@ -423,7 +423,9 @@ class TestProperTorsionsFromCentralBond:
 
         smarts = _create_smarts(mol, (3, 0, 1, 2), 1, extend_from=(0, 1))
 
-        assert smarts == ("[#6&!H0&!H1&H3&X4:2](-[#6&!H0&!H1&H2&X4:3]-[#6:4])-[#1:1]")
+        assert smarts == (
+            "[#6&!H0&!H1&H3&X4:2](-[#6&!H0&!H1&H2&X4:3]-[#6&X4:4])-[#1:1]"
+        )
 
     def test_torsions_about_a_bond_match_together(self):
         """Propane C-C-C-H and H-C-C-H types agree on whether they match isobutane."""

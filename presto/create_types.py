@@ -58,9 +58,10 @@ def _create_smarts(
     MergeQueryHs only writes lower bounds on the number of hydrogens (and none for
     atoms without hydrogens), and RDKit counts mapped hydrogens as well, so on its
     own the pattern can match other symmetry classes or larger molecules. Each heavy
-    atom whose hydrogens are all in the pattern is therefore given an exact hydrogen
-    count, and each heavy atom whose neighbours are all in the pattern an exact
-    degree. Atoms at the edge of a finite pattern keep only the merged query.
+    atom is therefore given an exact degree, and each heavy atom whose hydrogens are
+    all in the pattern an exact hydrogen count. Atoms at the edge of a finite pattern
+    get the degree but no hydrogen count, which would describe atoms outside the
+    pattern.
 
     Parameters
     ----------
@@ -134,7 +135,6 @@ def _create_smarts(
         if original_atom.GetAtomicNum() == 1:
             continue
 
-        neighbours = [n.GetIdx() for n in original_atom.GetNeighbors()]
         hydrogens = [
             n.GetIdx() for n in original_atom.GetNeighbors() if n.GetAtomicNum() == 1
         ]
@@ -144,10 +144,9 @@ def _create_smarts(
                     original_atom.GetTotalNumHs(includeNeighbors=True)
                 )
             )
-        if atoms_to_include.issuperset(neighbours):
-            atom.ExpandQuery(
-                rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
-            )
+        atom.ExpandQuery(
+            rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
+        )
 
     return Chem.MolToSmarts(query_mol)
 
