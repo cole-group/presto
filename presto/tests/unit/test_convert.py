@@ -7,8 +7,7 @@ from unittest import mock
 import numpy as np
 import openff.interchange
 import openff.toolkit
-import openmm
-import openmm.unit
+from openff.interchange.drivers import get_openmm_energies
 import pytest
 import smee
 import torch
@@ -463,30 +462,15 @@ def _molecule_with_conformers(smiles: str) -> openff.toolkit.Molecule:
 
 
 def _openmm_energies(
-    ff: openff.toolkit.ForceField,
-    mol: openff.toolkit.Molecule,
-    torsions_only: bool = False,
+    ff: openff.toolkit.ForceField, mol: openff.toolkit.Molecule
 ) -> np.ndarray:
-    """OpenMM energies (kcal/mol) of each conformer, optionally torsions only."""
-    system = openff.interchange.Interchange.from_smirnoff(
-        ff, mol.to_topology()
-    ).to_openmm_system()
-    for force in system.getForces():
-        is_torsion = isinstance(force, openmm.PeriodicTorsionForce)
-        force.setForceGroup(1 if is_torsion else 0)
-    context = openmm.Context(
-        system,
-        openmm.VerletIntegrator(1.0),
-        openmm.Platform.getPlatformByName("Reference"),
-    )
-    groups = {1} if torsions_only else {0, 1}
+    """Total OpenMM energies (kcal/mol) of each conformer."""
+    interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
     energies = []
     for conformer in mol.conformers:
-        context.setPositions(conformer.m_as(off_unit.nanometer))
-        state = context.getState(getEnergy=True, groups=groups)
-        energies.append(
-            state.getPotentialEnergy().value_in_unit(openmm.unit.kilocalorie_per_mole)
-        )
+        interchange.positions = conformer
+        report = get_openmm_energies(interchange)
+        energies.append(report.total_energy.m_as(off_unit.kilocalorie_per_mole))
     return np.array(energies)
 
 
@@ -603,7 +587,7 @@ class TestExpandTorsions:
         "smiles", list(_SAGE_PROBLEM_TORSION_SMILES), ids=lambda s: s
     )
     def test_expand_torsions_preserves_openmm_energy(self, smiles):
-        """Expanding Sage torsions does not change the OpenMM torsion energy."""
+        """Expanding Sage torsions does not change the OpenMM energy."""
         ff = openff.toolkit.ForceField(_SAGE)
         mol = _molecule_with_conformers(smiles)
 
@@ -613,8 +597,8 @@ class TestExpandTorsions:
         }
         assert len(mol.conformers) > 1
 
-        expected = _openmm_energies(ff, mol, torsions_only=True)
-        actual = _openmm_energies(_expand_torsions(ff), mol, torsions_only=True)
+        expected = _openmm_energies(ff, mol)
+        actual = _openmm_energies(_expand_torsions(ff), mol)
 
         np.testing.assert_allclose(actual, expected, rtol=0.0, atol=1e-10)
 
@@ -659,8 +643,8 @@ class TestExpandTorsions:
         ]
         assert synthetic.idivf == [1.0] * 5
         np.testing.assert_allclose(
-            _openmm_energies(expanded_ff, mol, torsions_only=True),
-            _openmm_energies(ff, mol, torsions_only=True),
+            _openmm_energies(expanded_ff, mol),
+            _openmm_energies(ff, mol),
             rtol=0.0,
             atol=1e-10,
         )
@@ -694,8 +678,8 @@ class TestExpandTorsions:
         expected_synthetic = sorted(set(range(1, max_periodicity + 1)) | {1, 2, 4, 6})
         assert _torsion(expanded_ff, "t-synthetic").periodicity == expected_synthetic
         np.testing.assert_allclose(
-            _openmm_energies(expanded_ff, mol, torsions_only=True),
-            _openmm_energies(ff, mol, torsions_only=True),
+            _openmm_energies(expanded_ff, mol),
+            _openmm_energies(ff, mol),
             rtol=0.0,
             atol=1e-10,
         )
@@ -788,15 +772,15 @@ def test_parameterise_reproduces_sage(bespoke_types, max_periodicity):
         expected = smee.compute_energy(sage_tensor_top, sage_tensor_ff, conformers)
         actual = smee.compute_energy(tensor_top, tensor_ff, conformers)
         torch.testing.assert_close(
-            actual.double(), expected.double(), rtol=1e-5, atol=1e-4
+            actual.double(), expected.double(), rtol=0.0, atol=1e-10
         )
 
         # The force field written to disk.
         np.testing.assert_allclose(
             _openmm_energies(written_ff, mol),
             _openmm_energies(sage, mol),
-            rtol=1e-5,
-            atol=1e-4,
+            rtol=0.0,
+            atol=1e-10,
         )
 
 
