@@ -381,7 +381,8 @@ def _expand_torsions(
             for periodicity in range(1, max_periodicity + 1)
             if periodicity not in present
         ]
-        # A stable sort, so repeated periodicities keep their original order
+        # Some torsions (e.g. Sage t25, t26) repeat a periodicity with different
+        # phases. The sort is stable, so these terms keep their original order.
         terms.sort(key=lambda term: term[0])
 
         parameter.periodicity = [term[0] for term in terms]
