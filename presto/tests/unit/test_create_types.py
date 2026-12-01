@@ -1,5 +1,6 @@
 """Tests for the create_types module."""
 
+import re
 import warnings
 
 import numpy as np
@@ -218,7 +219,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             2,
-            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&!H2&X4&+0:2]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&!H2&X4:2]",
         ),
         # Ethane, no extension
         (
@@ -226,7 +227,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             0,
             2,
-            "[#6&X4&+0:1]-[#6&X4&+0:2]",
+            "[#6&X4:1]-[#6&X4:2]",
         ),
         # Ethane, extend 1 bond
         (
@@ -234,7 +235,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             2,
-            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&!H2&X4&+0:2]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&!H2&X4:2]",
         ),
         # Propane, angle, full extension
         (
@@ -242,7 +243,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2),
             -1,
             3,
-            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&X4&+0:2]-[#6&!H0&!H1&!H2&X4&+0:3]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&!H0&!H1&!H2&X4:3]",
         ),
         # Butane, proper torsion, full extension
         (
@@ -250,7 +251,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2, 3),
             -1,
             4,
-            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&X4&+0:2]-[#6&!H0&!H1&X4&+0:3]-[#6&!H0&!H1&!H2&X4&+0:4]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&!H0&!H1&X4:3]-[#6&!H0&!H1&!H2&X4:4]",
         ),
         # Pyridine, full extension
         (
@@ -258,7 +259,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             6,
-            "[#6&!H0&X3&+0:1]1:[#6&!H0&X3&+0:2]:[#6&!H0&X3&+0]:[#7&X2&+0]:[#6&!H0&X3&+0]:[#6&!H0&X3&+0]:1",
+            "[#6&!H0&X3:1]1:[#6&!H0&X3:2]:[#6&!H0&X3]:[#7&X2]:[#6&!H0&X3]:[#6&!H0&X3]:1",
         ),
         # Propane, bond, extend 1 bond: the boundary carbon has Hs outside the
         # pattern, so it gets no H count or degree
@@ -267,7 +268,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             3,
-            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&X4&+0:2]-[#6&X4&+0]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&X4]",
         ),
         # Pyridine, improper torsion, extend 2 bonds
         (
@@ -275,7 +276,7 @@ class TestAddParameterWithOverwrite:
             (3, 4, 9, 5),
             2,
             7,  # Should include 1 hydrogen explicitly
-            "[#6&!H0&X3&+0]1:[#6&X3&+0]:[#6&!H0&X3&+0]:[#7&X2&+0:1]:[#6&!H0&X3&+0:2](:[#6&!H0&X3&+0:4]:1)-[#1:3]",
+            "[#6&!H0&X3]1:[#6&X3]:[#6&!H0&X3]:[#7&X2:1]:[#6&!H0&X3:2](:[#6&!H0&X3:4]:1)-[#1:3]",
         ),
     ],
 )
@@ -333,19 +334,34 @@ class TestExactAtomQueries:
         assert small.chemical_environment_matches(smarts)
         assert not large.chemical_environment_matches(smarts)
 
-    def test_neutral_atoms_do_not_match_charged_atoms(self):
-        """Neutral atoms get a charge of +0, which SMARTS only writes for ions.
+    @pytest.mark.parametrize(
+        "neutral_smiles, charged_smiles",
+        [
+            ("CN(C)C", "C[N+](C)(C)C"),  # amine and quaternary ammonium
+            ("CCCN", "CCC[NH3+]"),  # amine and protonated amine
+            ("CC(=O)O", "CC(=O)[O-]"),  # acid and carboxylate
+            ("NCC(=O)O", "[NH3+]CC(=O)[O-]"),  # glycine and its zwitterion
+            ("c1ccncc1", "c1cc[nH+]cc1"),  # pyridine and pyridinium
+        ],
+    )
+    def test_whole_molecule_types_separate_charge_states_without_charges(
+        self, neutral_smiles, charged_smiles
+    ):
+        """Types carry no charges, but whole-molecule types still tell ions apart.
 
-        Without it, the C-N type of trimethylamine matched the C-N bond of
-        nitromethane, whose nitrogen is also bonded to three atoms but is charged.
+        For an atom whose neighbours are all in the pattern, its element, bonds,
+        degree and hydrogen count already fix its formal charge.
         """
-        amine = openff.toolkit.Molecule.from_smiles("CN(C)C")
-        nitromethane = openff.toolkit.Molecule.from_smiles("C[N+](=O)[O-]")
+        neutral = openff.toolkit.Molecule.from_smiles(neutral_smiles)
+        charged = openff.toolkit.Molecule.from_smiles(charged_smiles)
 
-        smarts = _create_smarts(amine, (0, 1), max_extend_distance=0)
+        for mol, other in [(neutral, charged), (charged, neutral)]:
+            for atom_indices in mol.chemical_environment_matches("[*:1]~[*:2]"):
+                smarts = _create_smarts(mol, atom_indices, max_extend_distance=-1)
 
-        assert amine.chemical_environment_matches(smarts)
-        assert not nitromethane.chemical_environment_matches(smarts)
+                assert not re.search(r"&[+-]", smarts), smarts
+                assert atom_indices in mol.chemical_environment_matches(smarts)
+                assert not other.chemical_environment_matches(smarts)
 
     def test_edge_atoms_say_nothing_about_atoms_outside_the_pattern(self):
         """An edge atom's H count only counts the hydrogens in the pattern.
@@ -447,7 +463,7 @@ class TestProperTorsionsFromCentralBond:
         smarts = _create_smarts(mol, (3, 0, 1, 2), 0, extend_from=(0, 1))
 
         assert Chem.MolFromSmarts(smarts).GetNumAtoms() == 4
-        assert smarts == "[#6&!H0&X4&+0:2](-[#6&X4&+0:3]-[#6&X4&+0:4])-[#1:1]"
+        assert smarts == "[#6&!H0&X4:2](-[#6&X4:3]-[#6&X4:4])-[#1:1]"
 
     def test_extend_from_central_atoms_at_one(self):
         """At 1, all neighbours of the central atoms are included and described."""
@@ -457,9 +473,7 @@ class TestProperTorsionsFromCentralBond:
 
         smarts = _create_smarts(mol, (3, 0, 1, 2), 1, extend_from=(0, 1))
 
-        assert smarts == (
-            "[#6&!H0&!H1&!H2&X4&+0:2](-[#6&!H0&!H1&X4&+0:3]-[#6&X4&+0:4])-[#1:1]"
-        )
+        assert smarts == ("[#6&!H0&!H1&!H2&X4:2](-[#6&!H0&!H1&X4:3]-[#6&X4:4])-[#1:1]")
 
     def test_torsions_about_a_bond_match_together(self):
         """Propane C-C-C-H and H-C-C-H types agree on whether they match isobutane."""

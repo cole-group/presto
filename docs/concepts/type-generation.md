@@ -69,12 +69,14 @@ So every torsion about a bond has the same environment, and in a new molecule ei
 
 Hydrogens that are not tagged are merged into their heavy atom, because this makes SMARTS matching much faster. Each heavy atom in the pattern, tagged or not, is then described as follows:
 
-- It gets its element, aromaticity, charge and exact degree (`X4` means exactly 4 neighbours, hydrogens included).
+- It gets its element and exact degree (`X4` means exactly 4 neighbours, hydrogens included).
 - It gets a minimum hydrogen count: the number of its hydrogens in the pattern, tagged ones included. SMARTS writes this as the counts it excludes (`!H0&!H1` means at least 2 hydrogens).
 
 If all the neighbours of an atom are in the pattern, the degree and the minimum hydrogen count together fix its exact number of hydrogens. At the edge of a finite pattern, some neighbours are outside the pattern. There, the minimum counts only the hydrogens in the pattern, so the type says nothing about what the other neighbours are.
 
-The principle behind these rules is that every atom in the pattern is described by its own properties, but the pattern says nothing about the identity of atoms outside it. The degree is a property of the atom itself. For example, it separates an sp3 carbon from an sp2 carbon at the edge of the pattern. An exact hydrogen count at the edge says whether the neighbours outside the pattern are hydrogens, even when the count is zero (`H0`). The type then depends on atoms further away than `max_extend_distance`, and splits environments that are the same within the chosen distance.
+The principle behind these rules is that a type describes only the molecular graph inside the pattern. The graph is the elements, the bonds with their orders, and how many neighbours each atom has. The bond orders are `-`, `=`, `#`, and `:` for aromatic bonds. It says nothing about the identity of atoms outside the pattern. The degree is part of the graph, because it is the number of bonds of the atom. For example, it separates an sp3 carbon from an sp2 carbon at the edge of the pattern. An exact hydrogen count at the edge says whether the neighbours outside the pattern are hydrogens. For example, `H0` says that none of them are. The type then depends on atoms further away than `max_extend_distance`, and splits environments that are the same within the chosen distance.
+
+Types do not carry formal charges or atom aromaticity. For an atom whose neighbours are all in the pattern, the graph already fixes them. For example, a nitrogen with four single bonds must be N+, and an atom with aromatic bonds is aromatic. An edge atom can match an atom with a different charge or aromaticity, for example a carbonyl oxygen and a carboxylate oxygen at `max_extend_distance: 0`. To tell these apart, increase `max_extend_distance`. This keeps one setting in control of how specific types are.
 
 With `-1`, every atom is fully described. A whole-molecule type therefore only matches the molecule it was made for, and never part of a larger molecule. With a finite `max_extend_distance`, the degrees and hydrogen counts stop a type from matching other, non-equivalent atoms in the same environment. For example, the type for the terminal H-C-C-H torsions of butane does not also match the central ones.
 

@@ -62,8 +62,11 @@ def _create_smarts(
     heavy atom is given an exact degree. For an atom whose neighbours are all in the
     pattern, the two together fix its exact number of hydrogens. At the edge of a
     finite pattern, they say nothing about the identity of atoms outside it.
-    Neutral heavy atoms are also given a charge of +0, because the SMARTS only
-    carries the charge of charged atoms, so neutral atoms would match charged ones.
+
+    Formal charges are left out. For an atom whose neighbours are all in the
+    pattern, its element, bond orders, degree and hydrogen count already fix its
+    charge, and the charge of an edge atom is left to a larger
+    ``max_extend_distance``, as is its aromaticity.
 
     Parameters
     ----------
@@ -105,9 +108,11 @@ def _create_smarts(
 
     # Map the key atoms, and give every other heavy atom a temporary map number so
     # that it can be traced back to the original molecule after atoms are removed
-    # and the hydrogens are merged
+    # and the hydrogens are merged. Clear the formal charges so that the SMARTS does
+    # not carry them
     edit_mol = Chem.RWMol(mol_rdkit)
     for atom in edit_mol.GetAtoms():  # type: ignore[no-untyped-call]
+        atom.SetFormalCharge(0)
         if atom.GetAtomicNum() != 1:
             atom.SetAtomMapNum(_TEMPORARY_MAP_OFFSET + atom.GetIdx())
     for i, idx in enumerate(idxs):
@@ -151,9 +156,6 @@ def _create_smarts(
         atom.ExpandQuery(
             rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
         )
-        # Charged atoms already carry their charge, but neutral atoms do not
-        if original_atom.GetFormalCharge() == 0:
-            atom.ExpandQuery(rdqueries.FormalChargeEqualsQueryAtom(0))
 
     return Chem.MolToSmarts(query_mol)
 
