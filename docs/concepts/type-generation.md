@@ -54,6 +54,8 @@ Hydrogens that are not tagged are merged into their heavy atom, because this mak
 - If all of its neighbours are in the pattern, it also gets an exact degree (`X4` means exactly 4 neighbours, hydrogens included).
 - Atoms at the edge of a finite pattern, with some neighbours outside it, get only their element, aromaticity and charge.
 
+The principle behind these rules is that every atom inside the pattern is described exactly, and nothing beyond the pattern is described. An edge atom's hydrogen count and degree depend on atoms outside the pattern. If we add them, the type depends on atoms further away than `max_extend_distance`. The type can then split environments that are the same within the chosen distance.
+
 With `-1`, every atom is fully described. A whole-molecule type therefore only matches the molecule it was made for, and never part of a larger molecule. With a finite `max_extend_distance`, the exact counts stop a type from matching other, non-equivalent atoms in the same environment. For example, the type for the terminal H-C-C-H torsions of butane does not also match the central ones.
 
 ## `include` vs `exclude` (mutually exclusive)
