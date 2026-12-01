@@ -218,7 +218,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             2,
-            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&!H2&H3&X4:2]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&!H2&X4:2]",
         ),
         # Ethane, no extension
         (
@@ -234,7 +234,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             2,
-            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&!H2&H3&X4:2]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&!H2&X4:2]",
         ),
         # Propane, angle, full extension
         (
@@ -242,7 +242,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2),
             -1,
             3,
-            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6&!H0&!H1&!H2&H3&X4:3]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&!H0&!H1&!H2&X4:3]",
         ),
         # Butane, proper torsion, full extension
         (
@@ -250,7 +250,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2, 3),
             -1,
             4,
-            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6&!H0&!H1&H2&X4:3]-[#6&!H0&!H1&!H2&H3&X4:4]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&!H0&!H1&X4:3]-[#6&!H0&!H1&!H2&X4:4]",
         ),
         # Pyridine, full extension
         (
@@ -258,7 +258,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             6,
-            "[#6&!H0&H1&X3:1]1:[#6&!H0&H1&X3:2]:[#6&!H0&H1&X3]:[#7&H0&X2]:[#6&!H0&H1&X3]:[#6&!H0&H1&X3]:1",
+            "[#6&!H0&X3:1]1:[#6&!H0&X3:2]:[#6&!H0&X3]:[#7&X2]:[#6&!H0&X3]:[#6&!H0&X3]:1",
         ),
         # Propane, bond, extend 1 bond: the boundary carbon has Hs outside the
         # pattern, so it gets no H count or degree
@@ -267,7 +267,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             3,
-            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6&X4]",
+            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&X4]",
         ),
         # Pyridine, improper torsion, extend 2 bonds
         (
@@ -275,7 +275,7 @@ class TestAddParameterWithOverwrite:
             (3, 4, 9, 5),
             2,
             7,  # Should include 1 hydrogen explicitly
-            "[#6&!H0&H1&X3]1:[#6&X3]:[#6&!H0&H1&X3]:[#7&H0&X2:1]:[#6&H1&X3:2](:[#6&!H0&H1&X3:4]:1)-[#1:3]",
+            "[#6&!H0&X3]1:[#6&X3]:[#6&!H0&X3]:[#7&X2:1]:[#6&!H0&X3:2](:[#6&!H0&X3:4]:1)-[#1:3]",
         ),
     ],
 )
@@ -311,7 +311,7 @@ def _symmetry_class(rdkit_mol: Chem.Mol, atom_indices: tuple[int, ...]) -> tuple
 
 
 class TestExactAtomQueries:
-    """Tests that bespoke SMARTS use exact H counts and degrees where they can."""
+    """Tests that bespoke SMARTS fix H counts and degrees where they can."""
 
     @pytest.mark.parametrize(
         "small_smiles, large_smiles",
@@ -333,6 +333,25 @@ class TestExactAtomQueries:
         assert small.chemical_environment_matches(smarts)
         assert not large.chemical_environment_matches(smarts)
 
+    def test_edge_atoms_say_nothing_about_atoms_outside_the_pattern(self):
+        """An edge atom's H count only counts the hydrogens in the pattern.
+
+        The carbon of a benzene C-H bond has no hydrogens besides the tagged one, but
+        its other neighbours are outside the pattern at distance 0. The type must not
+        say whether they are hydrogens, so it also matches the C-H bonds of ethene.
+        """
+        benzene = openff.toolkit.Molecule.from_smiles("c1ccccc1")
+        ethene = openff.toolkit.Molecule.from_smiles("C=C")
+        c_h_bond = next(
+            (bond.atom1_index, bond.atom2_index)
+            for bond in benzene.bonds
+            if bond.atom2.atomic_number == 1
+        )
+
+        smarts = _create_smarts(benzene, c_h_bond, max_extend_distance=0)
+
+        assert len(ethene.chemical_environment_matches(smarts)) == 4
+
     @pytest.mark.parametrize(
         "smiles, max_extend_distance",
         [("CCCC", 1), ("CCCCC", 2)],
@@ -340,7 +359,8 @@ class TestExactAtomQueries:
     def test_one_torsion_type_per_symmetry_class(self, smiles, max_extend_distance):
         """Each symmetry class of torsions gets its own type.
 
-        With lower-bound H counts, butane at n = 1 had 4 types for its 5 classes,
+        With H counts that ignored the tagged hydrogens, butane at n = 1 had 4 types
+        for its 5 classes,
         because the type for the terminal H-C-C-H torsions also matched the central
         ones.
         """
@@ -413,7 +433,7 @@ class TestProperTorsionsFromCentralBond:
         smarts = _create_smarts(mol, (3, 0, 1, 2), 0, extend_from=(0, 1))
 
         assert Chem.MolFromSmarts(smarts).GetNumAtoms() == 4
-        assert smarts == "[#6&X4:2](-[#6&X4:3]-[#6&X4:4])-[#1:1]"
+        assert smarts == "[#6&!H0&X4:2](-[#6&X4:3]-[#6&X4:4])-[#1:1]"
 
     def test_extend_from_central_atoms_at_one(self):
         """At 1, all neighbours of the central atoms are included and described."""
@@ -423,9 +443,7 @@ class TestProperTorsionsFromCentralBond:
 
         smarts = _create_smarts(mol, (3, 0, 1, 2), 1, extend_from=(0, 1))
 
-        assert smarts == (
-            "[#6&!H0&!H1&H3&X4:2](-[#6&!H0&!H1&H2&X4:3]-[#6&X4:4])-[#1:1]"
-        )
+        assert smarts == ("[#6&!H0&!H1&!H2&X4:2](-[#6&!H0&!H1&X4:3]-[#6&X4:4])-[#1:1]")
 
     def test_torsions_about_a_bond_match_together(self):
         """Propane C-C-C-H and H-C-C-H types agree on whether they match isobutane."""

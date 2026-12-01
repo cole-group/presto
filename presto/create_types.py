@@ -55,13 +55,13 @@ def _create_smarts(
     the speed of SMARTS matching in RDKit for complex SMARTS patterns
     (thanks to Niels Maeder for suggesting this!).
 
-    MergeQueryHs only writes lower bounds on the number of hydrogens (and none for
-    atoms without hydrogens), and RDKit counts mapped hydrogens as well, so on its
-    own the pattern can match other symmetry classes or larger molecules. Each heavy
-    atom is therefore given an exact degree, and each heavy atom whose hydrogens are
-    all in the pattern an exact hydrogen count. Atoms at the edge of a finite pattern
-    get the degree but no hydrogen count, which would describe atoms outside the
-    pattern.
+    MergeQueryHs writes a lower bound on the number of hydrogens from the merged
+    hydrogens only, but RDKit counts mapped hydrogens as well, so on its own the
+    pattern can match other symmetry classes or larger molecules. Each heavy atom's
+    lower bound is therefore raised to count the mapped hydrogens too, and each
+    heavy atom is given an exact degree. For an atom whose neighbours are all in the
+    pattern, the two together fix its exact number of hydrogens. At the edge of a
+    finite pattern, they say nothing about the identity of atoms outside it.
 
     Parameters
     ----------
@@ -135,15 +135,17 @@ def _create_smarts(
         if original_atom.GetAtomicNum() == 1:
             continue
 
-        hydrogens = [
-            n.GetIdx() for n in original_atom.GetNeighbors() if n.GetAtomicNum() == 1
+        # MergeQueryHs wrote !H0 ... !H(n-1) for the n merged hydrogens. Extend this
+        # lower bound to also count the mapped hydrogens in the pattern
+        hydrogens_in_pattern = [
+            n.GetIdx()
+            for n in original_atom.GetNeighbors()
+            if n.GetAtomicNum() == 1 and n.GetIdx() in atoms_to_include
         ]
-        if atoms_to_include.issuperset(hydrogens):
-            atom.ExpandQuery(
-                rdqueries.HCountEqualsQueryAtom(
-                    original_atom.GetTotalNumHs(includeNeighbors=True)
-                )
-            )
+        n_mapped = sum(idx in idxs for idx in hydrogens_in_pattern)
+        n_merged = len(hydrogens_in_pattern) - n_mapped
+        for count in range(n_merged, len(hydrogens_in_pattern)):
+            atom.ExpandQuery(rdqueries.HCountEqualsQueryAtom(count, negate=True))
         atom.ExpandQuery(
             rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
         )
