@@ -697,6 +697,43 @@ class TestExpandTorsions:
             atol=1e-10,
         )
 
+    @pytest.mark.parametrize(
+        "parameter_kwargs",
+        [
+            {
+                "k_bondorder": [
+                    {
+                        1: 0.5 * off_unit.kilocalorie_per_mole,
+                        2: 1.0 * off_unit.kilocalorie_per_mole,
+                    }
+                ],
+                "idivf": [1.0],
+            },
+            {"k": [0.5 * off_unit.kilocalorie_per_mole]},
+        ],
+        ids=["bond_order_interpolated_k", "no_idivf"],
+    )
+    def test_expand_torsions_warns_and_skips_unconvertible(self, parameter_kwargs):
+        """Torsions that cannot be converted exactly are left unchanged, with a warning."""
+        ff = openff.toolkit.ForceField(_SAGE)
+        ff["ProperTorsions"].add_parameter(
+            parameter_kwargs={
+                "smirks": _SYNTHETIC_SMIRKS,
+                "id": "t-unconvertible",
+                "periodicity": [3],
+                "phase": [0.0 * off_unit.degree],
+                **parameter_kwargs,
+            }
+        )
+        original = _torsion(ff, "t-unconvertible").to_dict()
+
+        with pytest.warns(
+            UserWarning, match="Not expanding proper torsion t-unconvertible"
+        ):
+            expanded_ff = _expand_torsions(ff)
+
+        assert _torsion(expanded_ff, "t-unconvertible").to_dict() == original
+
     @pytest.mark.parametrize("max_periodicity", [0, 7])
     def test_expand_torsions_rejects_invalid_max_periodicity(self, max_periodicity):
         """max_periodicity must lie between 1 and 6."""

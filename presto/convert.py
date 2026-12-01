@@ -3,6 +3,7 @@
 import collections
 import copy
 import math
+import warnings
 from collections.abc import Callable
 
 import loguru
@@ -356,9 +357,11 @@ def _expand_torsions(
         if parameter.smirks in excluded_smirks:
             continue
         if parameter.k is None or parameter.idivf is None:
-            logger.warning(
+            warnings.warn(
                 f"Not expanding proper torsion {parameter.id}, as it has bond order "
-                "interpolated k or no explicit idivf."
+                "interpolated k or no explicit idivf.",
+                UserWarning,
+                stacklevel=2,
             )
             continue
 
