@@ -67,7 +67,7 @@ So every torsion about a bond has the same environment, and in a new molecule ei
 
 ## How atoms are described
 
-Hydrogens that are not tagged are merged into their heavy atom, because this makes SMARTS matching much faster. Each heavy atom is then described as follows:
+Hydrogens that are not tagged are merged into their heavy atom, because this makes SMARTS matching much faster. Each heavy atom in the pattern, tagged or not, is then described as follows:
 
 - If all of its hydrogens are in the pattern, it gets an exact hydrogen count (`H2` means exactly 2 hydrogens).
 - If all of its neighbours are in the pattern, it also gets an exact degree (`X4` means exactly 4 neighbours, hydrogens included).
