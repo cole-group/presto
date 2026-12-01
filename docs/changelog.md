@@ -15,6 +15,7 @@
 - `compute_overall_loss_and_grad`, `compute_overall_loss_hessian`, `get_loss_closure_fn`, `compute_dataset_loss_and_grad` and the training functions take new optional `molecule_weights` arguments.
 - `predict_with_weights` returns a `Prediction` named tuple, which also holds the relative conformer weights and entry sizes, instead of a 6-tuple.
 - Bespoke types now give each heavy atom an exact hydrogen count when all of its hydrogens are in the pattern, and an exact degree when all of its neighbours are in the pattern. Types are stricter, so typing and fits change, including runs with the default settings. Bespoke force fields made with earlier versions have looser types than new ones. See [How atoms are described](concepts/type-generation.md#how-atoms-are-described).
+- Proper torsion types now grow from the central bond atoms, one bond further than `max_extend_distance`, instead of from all four torsion atoms. Every torsion about a bond then has the same environment, so in a new molecule either all of them get bespoke types or none do. Fits with a finite `max_extend_distance` change, and `max_extend_distance: 0` now gives much more specific torsion types. See [Proper torsions](concepts/type-generation.md#proper-torsions).
 
 ### Features
 

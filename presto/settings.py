@@ -953,7 +953,9 @@ class TypeGenerationSettings(_DefaultSettings):
     max_extend_distance: int = Field(
         -1,
         description="Maximum number of bonds to extend from the atoms to which the potential is applied "
-        "when generating tagged SMARTS patterns. A value of -1 means no limit.",
+        "when generating tagged SMARTS patterns. A value of -1 means no limit. For proper torsions, "
+        "the distance is counted from the two central atoms plus one bond, so that every torsion "
+        "about a bond shares one environment.",
     )
     include: list[str] = Field(
         [],

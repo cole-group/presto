@@ -391,6 +391,102 @@ class TestExactAtomQueries:
                 ), (handler_name, atom_indices, smarts)
 
 
+class TestProperTorsionsFromCentralBond:
+    """Tests that proper torsion types are grown from the central bond."""
+
+    def test_extend_from_has_no_effect_for_whole_molecule(self):
+        """With -1 the whole molecule is used, wherever extension starts."""
+        mol = openff.toolkit.Molecule.from_smiles("CC(C)CO")
+        torsion = (0, 1, 3, 4)
+
+        assert _create_smarts(mol, torsion, -1) == _create_smarts(
+            mol, torsion, -1, extend_from=torsion[1:3]
+        )
+
+    def test_extend_from_central_atoms_at_zero(self):
+        """At 0, only the mapped atoms are added to the central atoms."""
+        # Propane H-C-C-C torsion: the central atoms are carbons 0 and 1
+        mol = openff.toolkit.Molecule.from_mapped_smiles(
+            "[C:1]([C:2]([C:3]([H:9])([H:10])[H:11])([H:7])[H:8])([H:4])([H:5])[H:6]"
+        )
+
+        smarts = _create_smarts(mol, (3, 0, 1, 2), 0, extend_from=(0, 1))
+
+        assert Chem.MolFromSmarts(smarts).GetNumAtoms() == 4
+        assert smarts == "[#6:2](-[#6:3]-[#6:4])-[#1:1]"
+
+    def test_extend_from_central_atoms_at_one(self):
+        """At 1, all neighbours of the central atoms are included and described."""
+        mol = openff.toolkit.Molecule.from_mapped_smiles(
+            "[C:1]([C:2]([C:3]([H:9])([H:10])[H:11])([H:7])[H:8])([H:4])([H:5])[H:6]"
+        )
+
+        smarts = _create_smarts(mol, (3, 0, 1, 2), 1, extend_from=(0, 1))
+
+        assert smarts == ("[#6&!H0&!H1&H3&X4:2](-[#6&!H0&!H1&H2&X4:3]-[#6:4])-[#1:1]")
+
+    def test_torsions_about_a_bond_match_together(self):
+        """Propane C-C-C-H and H-C-C-H types agree on whether they match isobutane."""
+        propane = openff.toolkit.Molecule.from_mapped_smiles(
+            "[C:1]([C:2]([C:3]([H:9])([H:10])[H:11])([H:7])[H:8])([H:4])([H:5])[H:6]"
+        )
+        isobutane = openff.toolkit.Molecule.from_smiles("CC(C)C")
+
+        for torsion in [(2, 1, 0, 3), (6, 1, 0, 3)]:  # C-C-C-H and H-C-C-H
+            smarts = _create_smarts(propane, torsion, 1, extend_from=torsion[1:3])
+            assert not isobutane.chemical_environment_matches(smarts), smarts
+
+    @pytest.mark.parametrize(
+        "training_smiles, new_smiles, max_extend_distance",
+        [
+            # Growing from all four torsion atoms mixed types on some bonds of
+            # each of these
+            ("CCCCC", "CCCCCC", 1),
+            ("CCCCCC", "CCC(C)CCC", 1),
+            ("c1ccccc1CC(=O)NC", "CCNC(=O)Cc1cccnc1", 0),
+            ("c1ccccc1CC(=O)NC", "CCNC(=O)Cc1cccnc1", 1),
+            ("c1ccccc1CC(=O)NC", "c1ccccc1CC(=O)NCC", 0),
+            ("c1ccccc1CC(=O)NC", "c1ccccc1CC(=O)NCC", 1),
+            ("CCOCC", "CCOC(C)C", 0),
+            ("CC(=O)NCC", "CC(=O)NC(C)C", 0),
+            ("CC(=O)NCC", "CC(=O)NC(C)C", 1),
+        ],
+    )
+    def test_bonds_in_new_molecules_are_typed_consistently(
+        self, training_smiles, new_smiles, max_extend_distance
+    ):
+        """Every torsion about a bond in a new molecule is bespoke, or none is.
+
+        Bonds whose base types are excluded from type generation would be skipped
+        as a whole. The default linear torsion exclusions cover whole bonds, and
+        these molecules have none.
+        """
+        training_mol = openff.toolkit.Molecule.from_smiles(training_smiles)
+        new_mol = openff.toolkit.Molecule.from_smiles(
+            new_smiles, allow_undefined_stereo=True
+        )
+        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        settings = {
+            "ProperTorsions": TypeGenerationSettings(
+                max_extend_distance=max_extend_distance, exclude=[]
+            )
+        }
+
+        ff_with_types = add_types_to_forcefield(training_mol, ff, settings)
+        labels = ff_with_types.label_molecules(new_mol.to_topology())[0][
+            "ProperTorsions"
+        ]
+
+        bespoke_by_bond: dict[tuple[int, int], set[bool]] = {}
+        for atom_indices, param in labels.items():
+            bond = tuple(sorted(atom_indices[1:3]))
+            bespoke_by_bond.setdefault(bond, set()).add("bespoke" in param.id)
+
+        assert any(True in bespoke for bespoke in bespoke_by_bond.values())
+        mixed = [bond for bond, bespoke in bespoke_by_bond.items() if len(bespoke) > 1]
+        assert not mixed
+
+
 class TestRemoveStereochemicalInformation:
     """Tests for the _remove_stereochemical_information helper."""
 

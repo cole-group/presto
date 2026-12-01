@@ -30,6 +30,22 @@ With `-1` (the default), every atom in the molecule is encoded into every SMIRKS
 
 The smaller the number, the more SMIRKS collisions across molecules in a congeneric series — i.e. the more **parameter sharing** you get.
 
+### Proper torsions
+
+Proper torsions are an exception. Many torsions run through the same central bond, with different end atoms. When each torsion type grows from all four of its atoms, the torsions about one bond get different environments. In a new molecule, some of them can then match bespoke types while others about the same bond do not. The torsions about a bond are trained together, so this mix transfers badly.
+
+For a proper torsion i-j-k-l, the pattern therefore grows from the central atoms j and k only, one bond further than `max_extend_distance`:
+
+```
+Tagged torsion: i-j-k-l, with other neighbours X of j and k
+
+max_extend_distance = 0:   X,i - j - k - l,X            (all neighbours of j and k)
+max_extend_distance = 1:   Y-X,i - j - k - l,X-Y        (one bond past those)
+max_extend_distance = -1:  ...fully specific (entire molecule)
+```
+
+So every torsion about a bond has the same environment, and in a new molecule either all of them match bespoke types or none do. This reaches as far as the old scheme did on its furthest side, so the pattern is never less specific than before. At `0`, the pattern is much more specific than the bare 4-atom pattern used before. It includes all neighbours of j and k, with exact hydrogen counts and degrees.
+
 ## How atoms are described
 
 Hydrogens that are not tagged are merged into their heavy atom, because this makes SMARTS matching much faster. Each heavy atom is then described as follows:

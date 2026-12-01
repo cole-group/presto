@@ -46,6 +46,7 @@ def _create_smarts(
     mol: openff.toolkit.Molecule,
     idxs: tuple[int, ...],
     max_extend_distance: int = -1,
+    extend_from: tuple[int, ...] | None = None,
 ) -> str:
     """Create a mapped SMARTS representation of a molecule.
 
@@ -66,10 +67,14 @@ def _create_smarts(
     mol: openff.toolkit.Molecule
         The molecule to create SMARTS for.
     idxs: tuple[int, ...]
-        Indices of the atoms to map (and from which to extend).
+        Indices of the atoms to map (and, by default, from which to extend).
     max_extend_distance: int, default -1
-        Maximum number of bonds to extend from the mapped atoms.
+        Maximum number of bonds to extend from the starting atoms.
         If -1, include the entire molecule.
+    extend_from: tuple[int, ...] | None, default None
+        Indices of the atoms from which to extend. If None, extend from ``idxs``.
+        The mapped atoms are always included. Has no effect if
+        ``max_extend_distance`` is -1.
 
     Returns:
     -------
@@ -83,8 +88,9 @@ def _create_smarts(
         # Include all atoms
         atoms_to_include = set(range(mol_rdkit.GetNumAtoms()))
     else:
-        # Include atoms within max_extend_distance bonds from the mapped atoms
-        atoms_to_include = set(idxs)
+        # Include atoms within max_extend_distance bonds from the starting atoms,
+        # and always the mapped atoms
+        atoms_to_include = set(idxs if extend_from is None else extend_from)
         for _ in range(max_extend_distance):
             new_atoms = set()
             for atom_idx in atoms_to_include:
@@ -92,6 +98,7 @@ def _create_smarts(
                 for neighbor in atom.GetNeighbors():
                     new_atoms.add(neighbor.GetIdx())
             atoms_to_include.update(new_atoms)
+        atoms_to_include.update(idxs)
 
     # Map the key atoms, and give every other heavy atom a temporary map number so
     # that it can be traced back to the original molecule after atoms are removed
@@ -313,9 +320,23 @@ def add_types_to_forcefield(
                     continue
 
                 # Create bespoke SMARTS pattern
-                bespoke_smarts = _create_smarts(
-                    mol, atom_indices, settings.max_extend_distance
-                )
+                if handler_name == "ProperTorsions":
+                    # Extend from the central bond, one bond further than the
+                    # distance, so that every torsion about a bond shares one
+                    # environment. Otherwise torsions about the same bond with
+                    # different end atoms can be typed inconsistently in new
+                    # molecules.
+                    distance = settings.max_extend_distance
+                    bespoke_smarts = _create_smarts(
+                        mol,
+                        atom_indices,
+                        distance + 1 if distance != -1 else -1,
+                        extend_from=atom_indices[1:3],
+                    )
+                else:
+                    bespoke_smarts = _create_smarts(
+                        mol, atom_indices, settings.max_extend_distance
+                    )
 
                 if bespoke_smarts not in smarts_to_param:
                     all_bespoke_smarts.append(bespoke_smarts)
