@@ -385,9 +385,10 @@ def _expand_torsions(
         # phases. The sort is stable, so these terms keep their original order.
         terms.sort(key=lambda term: term[0])
 
-        parameter.periodicity = [term[0] for term in terms]
-        parameter.k = [term[1] for term in terms]
-        parameter.phase = [term[2] for term in terms]
+        periodicities, ks, phases = zip(*terms, strict=True)
+        parameter.periodicity = list(periodicities)
+        parameter.k = list(ks)
+        parameter.phase = list(phases)
         parameter.idivf = [1.0] * len(terms)
     return ff_copy
 
