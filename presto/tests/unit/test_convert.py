@@ -560,7 +560,10 @@ class TestExpandTorsions:
                 _assert_expanded(param)
                 expanded_count += 1
 
-        assert expanded_count > 0
+        # No parameter is added or dropped, and all but the excluded one are expanded.
+        original_count = len(ff["ProperTorsions"].parameters)
+        assert len(expanded_handler.parameters) == original_count
+        assert expanded_count == original_count - 1
 
     def test_expand_torsions_preserves_existing_values(self):
         """Test that existing k values are preserved in the correct positions."""
@@ -981,8 +984,12 @@ class TestParameteriseExtended:
                 _assert_expanded(param)
                 expanded_count += 1
 
-        # At least some parameters should have been expanded
-        assert expanded_count > 0
+        # Every generic torsion that is not excluded is kept and expanded.
+        initial_ff = openff.toolkit.ForceField(settings.initial_force_field)
+        assert expanded_count == sum(
+            param.smirks not in excluded
+            for param in initial_ff["ProperTorsions"].parameters
+        )
 
     def test_parameterise_multiple_molecules(self):
         """Test parameterise with multiple molecules."""
