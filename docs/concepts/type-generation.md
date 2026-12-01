@@ -18,12 +18,19 @@ OpenFF's standard force fields use mostly very general SMIRKS, which sacrifices 
 For each tagged atom in a SMIRKS, `presto` extends the SMARTS pattern outward to include neighbouring atoms. `max_extend_distance` caps how far that extension goes:
 
 ```
-Tagged bond: A–B
+Tagged bond: A-B
+X = an atom one bond from A or B
+Y = an atom two bonds from A or B
 
-max_extend_distance = 0:   A     – B
-max_extend_distance = 1:   X–A   – B–Y      (one bond past each tagged atom)
-max_extend_distance = 2:   X–X–A – B–Y–Y    (two bonds past each tagged atom)
-max_extend_distance = -1:  ...fully specific (entire molecule)
+max_extend_distance = 0       max_extend_distance = 1       max_extend_distance = 2
+
+                                  X       X                     Y-X       X-Y
+                                   \     /                         \     /
+         A - B                      A - B                       Y-X-A - B-X-Y
+                                   /     \                         /     \
+                                  X       X                     Y-X       X-Y
+
+max_extend_distance = -1: the entire molecule
 ```
 
 With `-1` (the default), every atom in the molecule is encoded into every SMIRKS. With `2`, the SMIRKS looks two bonds out from the tagged atoms. With `1`, it looks one bond out.
@@ -37,11 +44,23 @@ Proper torsions are an exception. Many torsions run through the same central bon
 For a proper torsion i-j-k-l, the pattern therefore grows from the central atoms j and k only, one bond further than `max_extend_distance`:
 
 ```
-Tagged torsion: i-j-k-l, with other neighbours X of j and k
+Tagged torsion: i-j-k-l
+X = another neighbour of j or k (i and l are neighbours too)
+Y = an atom one bond past i, l or an X
 
-max_extend_distance = 0:   X,i - j - k - l,X            (all neighbours of j and k)
-max_extend_distance = 1:   Y-X,i - j - k - l,X-Y        (one bond past those)
-max_extend_distance = -1:  ...fully specific (entire molecule)
+max_extend_distance = 0            max_extend_distance = 1
+
+                                            Y   Y
+                                            |   |
+          X   X                             X   X
+          |   |                             |   |
+      i - j - k - l                 Y - i - j - k - l - Y
+          |   |                             |   |
+          X   X                             X   X
+                                            |   |
+                                            Y   Y
+
+max_extend_distance = -1: the entire molecule
 ```
 
 So every torsion about a bond has the same environment, and in a new molecule either all of them match bespoke types or none do. This reaches as far as the old scheme did on its furthest side, so the pattern is never less specific than before. At `0`, the pattern is much more specific than the bare 4-atom pattern used before. It includes all neighbours of j and k, with exact hydrogen counts and degrees.
