@@ -62,6 +62,8 @@ def _create_smarts(
     heavy atom is given an exact degree. For an atom whose neighbours are all in the
     pattern, the two together fix its exact number of hydrogens. At the edge of a
     finite pattern, they say nothing about the identity of atoms outside it.
+    Neutral heavy atoms are also given a charge of +0, because the SMARTS only
+    carries the charge of charged atoms, so neutral atoms would match charged ones.
 
     Parameters
     ----------
@@ -149,6 +151,9 @@ def _create_smarts(
         atom.ExpandQuery(
             rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
         )
+        # Charged atoms already carry their charge, but neutral atoms do not
+        if original_atom.GetFormalCharge() == 0:
+            atom.ExpandQuery(rdqueries.FormalChargeEqualsQueryAtom(0))
 
     return Chem.MolToSmarts(query_mol)
 

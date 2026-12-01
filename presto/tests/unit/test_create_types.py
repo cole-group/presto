@@ -218,7 +218,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             2,
-            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&!H2&X4:2]",
+            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&!H2&X4&+0:2]",
         ),
         # Ethane, no extension
         (
@@ -226,7 +226,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             0,
             2,
-            "[#6&X4:1]-[#6&X4:2]",
+            "[#6&X4&+0:1]-[#6&X4&+0:2]",
         ),
         # Ethane, extend 1 bond
         (
@@ -234,7 +234,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             2,
-            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&!H2&X4:2]",
+            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&!H2&X4&+0:2]",
         ),
         # Propane, angle, full extension
         (
@@ -242,7 +242,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2),
             -1,
             3,
-            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&!H0&!H1&!H2&X4:3]",
+            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&X4&+0:2]-[#6&!H0&!H1&!H2&X4&+0:3]",
         ),
         # Butane, proper torsion, full extension
         (
@@ -250,7 +250,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2, 3),
             -1,
             4,
-            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&!H0&!H1&X4:3]-[#6&!H0&!H1&!H2&X4:4]",
+            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&X4&+0:2]-[#6&!H0&!H1&X4&+0:3]-[#6&!H0&!H1&!H2&X4&+0:4]",
         ),
         # Pyridine, full extension
         (
@@ -258,7 +258,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             6,
-            "[#6&!H0&X3:1]1:[#6&!H0&X3:2]:[#6&!H0&X3]:[#7&X2]:[#6&!H0&X3]:[#6&!H0&X3]:1",
+            "[#6&!H0&X3&+0:1]1:[#6&!H0&X3&+0:2]:[#6&!H0&X3&+0]:[#7&X2&+0]:[#6&!H0&X3&+0]:[#6&!H0&X3&+0]:1",
         ),
         # Propane, bond, extend 1 bond: the boundary carbon has Hs outside the
         # pattern, so it gets no H count or degree
@@ -267,7 +267,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             3,
-            "[#6&!H0&!H1&!H2&X4:1]-[#6&!H0&!H1&X4:2]-[#6&X4]",
+            "[#6&!H0&!H1&!H2&X4&+0:1]-[#6&!H0&!H1&X4&+0:2]-[#6&X4&+0]",
         ),
         # Pyridine, improper torsion, extend 2 bonds
         (
@@ -275,7 +275,7 @@ class TestAddParameterWithOverwrite:
             (3, 4, 9, 5),
             2,
             7,  # Should include 1 hydrogen explicitly
-            "[#6&!H0&X3]1:[#6&X3]:[#6&!H0&X3]:[#7&X2:1]:[#6&!H0&X3:2](:[#6&!H0&X3:4]:1)-[#1:3]",
+            "[#6&!H0&X3&+0]1:[#6&X3&+0]:[#6&!H0&X3&+0]:[#7&X2&+0:1]:[#6&!H0&X3&+0:2](:[#6&!H0&X3&+0:4]:1)-[#1:3]",
         ),
     ],
 )
@@ -332,6 +332,20 @@ class TestExactAtomQueries:
 
         assert small.chemical_environment_matches(smarts)
         assert not large.chemical_environment_matches(smarts)
+
+    def test_neutral_atoms_do_not_match_charged_atoms(self):
+        """Neutral atoms get a charge of +0, which SMARTS only writes for ions.
+
+        Without it, the C-N type of trimethylamine matched the C-N bond of
+        nitromethane, whose nitrogen is also bonded to three atoms but is charged.
+        """
+        amine = openff.toolkit.Molecule.from_smiles("CN(C)C")
+        nitromethane = openff.toolkit.Molecule.from_smiles("C[N+](=O)[O-]")
+
+        smarts = _create_smarts(amine, (0, 1), max_extend_distance=0)
+
+        assert amine.chemical_environment_matches(smarts)
+        assert not nitromethane.chemical_environment_matches(smarts)
 
     def test_edge_atoms_say_nothing_about_atoms_outside_the_pattern(self):
         """An edge atom's H count only counts the hydrogens in the pattern.
@@ -433,7 +447,7 @@ class TestProperTorsionsFromCentralBond:
         smarts = _create_smarts(mol, (3, 0, 1, 2), 0, extend_from=(0, 1))
 
         assert Chem.MolFromSmarts(smarts).GetNumAtoms() == 4
-        assert smarts == "[#6&!H0&X4:2](-[#6&X4:3]-[#6&X4:4])-[#1:1]"
+        assert smarts == "[#6&!H0&X4&+0:2](-[#6&X4&+0:3]-[#6&X4&+0:4])-[#1:1]"
 
     def test_extend_from_central_atoms_at_one(self):
         """At 1, all neighbours of the central atoms are included and described."""
@@ -443,7 +457,9 @@ class TestProperTorsionsFromCentralBond:
 
         smarts = _create_smarts(mol, (3, 0, 1, 2), 1, extend_from=(0, 1))
 
-        assert smarts == ("[#6&!H0&!H1&!H2&X4:2](-[#6&!H0&!H1&X4:3]-[#6&X4:4])-[#1:1]")
+        assert smarts == (
+            "[#6&!H0&!H1&!H2&X4&+0:2](-[#6&!H0&!H1&X4&+0:3]-[#6&X4&+0:4])-[#1:1]"
+        )
 
     def test_torsions_about_a_bond_match_together(self):
         """Propane C-C-C-H and H-C-C-H types agree on whether they match isobutane."""
