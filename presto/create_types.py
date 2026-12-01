@@ -62,11 +62,12 @@ def _create_smarts(
     heavy atom is given an exact degree. For an atom whose neighbours are all in the
     pattern, the two together fix its exact number of hydrogens. At the edge of a
     finite pattern, they say nothing about the identity of atoms outside it.
-
-    Formal charges are left out. For an atom whose neighbours are all in the
-    pattern, its element, bond orders, degree and hydrogen count already fix its
-    charge, and the charge of an edge atom is left to a larger
-    ``max_extend_distance``, as is its aromaticity.
+    Every heavy atom also carries its formal charge, +0 included, or neutral atoms
+    would match charged ones. MergeQueryHs drops the charge of atoms whose
+    hydrogens it merges, so the charges are cleared before merging and then added
+    back to every heavy atom in the same way. The charge cannot be left to the
+    rest of the graph: a cation and an anion of the same element can have the same
+    bonds, such as a carbocation and a carbanion.
 
     Parameters
     ----------
@@ -108,8 +109,8 @@ def _create_smarts(
 
     # Map the key atoms, and give every other heavy atom a temporary map number so
     # that it can be traced back to the original molecule after atoms are removed
-    # and the hydrogens are merged. Clear the formal charges so that the SMARTS does
-    # not carry them
+    # and the hydrogens are merged. Clear the formal charges, which MergeQueryHs
+    # keeps for some atoms but not others, so that they can all be added back below
     edit_mol = Chem.RWMol(mol_rdkit)
     for atom in edit_mol.GetAtoms():  # type: ignore[no-untyped-call]
         atom.SetFormalCharge(0)
@@ -155,6 +156,9 @@ def _create_smarts(
             atom.ExpandQuery(rdqueries.HCountEqualsQueryAtom(count, negate=True))
         atom.ExpandQuery(
             rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
+        )
+        atom.ExpandQuery(
+            rdqueries.FormalChargeEqualsQueryAtom(original_atom.GetFormalCharge())
         )
 
     return Chem.MolToSmarts(query_mol)
