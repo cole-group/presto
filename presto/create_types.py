@@ -11,9 +11,14 @@ import openff.toolkit
 from loguru import logger
 from openff.units import Quantity, unit
 from rdkit import Chem
+from rdkit.Chem import rdqueries
 
 from .settings import TypeGenerationSettings
 from .utils.typing import NonLinearValenceType
+
+# Offset for the temporary atom map numbers used to trace heavy atoms through
+# _create_smarts. It must be larger than the number of mapped atoms.
+_TEMPORARY_MAP_OFFSET = 1000
 
 
 def _add_parameter_with_overwrite(
@@ -49,6 +54,13 @@ def _create_smarts(
     the speed of SMARTS matching in RDKit for complex SMARTS patterns
     (thanks to Niels Maeder for suggesting this!).
 
+    MergeQueryHs only writes lower bounds on the number of hydrogens (and none for
+    atoms without hydrogens), and RDKit counts mapped hydrogens as well, so on its
+    own the pattern can match other symmetry classes or larger molecules. Each heavy
+    atom whose hydrogens are all in the pattern is therefore given an exact hydrogen
+    count, and each heavy atom whose neighbours are all in the pattern an exact
+    degree. Atoms at the edge of a finite pattern keep only the merged query.
+
     Parameters
     ----------
     mol: openff.toolkit.Molecule
@@ -81,43 +93,56 @@ def _create_smarts(
                     new_atoms.add(neighbor.GetIdx())
             atoms_to_include.update(new_atoms)
 
-    # Create a copy of the molecule with only the atoms to include
-    if max_extend_distance != -1 and atoms_to_include != set(
-        range(mol_rdkit.GetNumAtoms())
-    ):
-        # Create an editable molecule
-        edit_mol = Chem.RWMol(mol_rdkit)
-
-        # Remove atoms not in atoms_to_include (reverse order for indices)
-        atoms_to_remove = sorted(
-            [i for i in range(mol_rdkit.GetNumAtoms()) if i not in atoms_to_include],
-            reverse=True,
-        )
-        for atom_idx in atoms_to_remove:
-            edit_mol.RemoveAtom(atom_idx)
-
-        # Create mapping from old to new indices
-        old_to_new = {}
-        new_idx = 0
-        for old_idx in range(mol_rdkit.GetNumAtoms()):
-            if old_idx in atoms_to_include:
-                old_to_new[old_idx] = new_idx
-                new_idx += 1
-
-        mol_rdkit = edit_mol.GetMol()
-        idxs = tuple(old_to_new[idx] for idx in idxs)
-
-    # Set atom maps for the key atoms
+    # Map the key atoms, and give every other heavy atom a temporary map number so
+    # that it can be traced back to the original molecule after atoms are removed
+    # and the hydrogens are merged
+    edit_mol = Chem.RWMol(mol_rdkit)
+    for atom in edit_mol.GetAtoms():
+        if atom.GetAtomicNum() != 1:
+            atom.SetAtomMapNum(_TEMPORARY_MAP_OFFSET + atom.GetIdx())
     for i, idx in enumerate(idxs):
-        atom = mol_rdkit.GetAtomWithIdx(idx)
-        atom.SetAtomMapNum(i + 1)
+        edit_mol.GetAtomWithIdx(idx).SetAtomMapNum(i + 1)
 
-    # Merge non-mapped hydrogens into their heavy atoms to
-    # speed up SMARTS matching
-    h_merged_mol_rdkit = Chem.MergeQueryHs(mol_rdkit, True)
-    smarts = Chem.MolToSmarts(h_merged_mol_rdkit)
+    # Remove atoms not in atoms_to_include (reverse order for indices)
+    for atom_idx in sorted(
+        set(range(mol_rdkit.GetNumAtoms())) - atoms_to_include, reverse=True
+    ):
+        edit_mol.RemoveAtom(atom_idx)
 
-    return smarts
+    # Merge non-mapped hydrogens into their heavy atoms to speed up SMARTS
+    # matching, then round-trip through SMARTS so that every atom is a query atom
+    # which can be expanded
+    query_mol = Chem.MolFromSmarts(Chem.MolToSmarts(Chem.MergeQueryHs(edit_mol, True)))
+
+    for atom in query_mol.GetAtoms():
+        map_num = atom.GetAtomMapNum()
+        if map_num == 0:  # an unmapped hydrogen that could not be merged
+            continue
+        if map_num >= _TEMPORARY_MAP_OFFSET:
+            original_atom = mol_rdkit.GetAtomWithIdx(map_num - _TEMPORARY_MAP_OFFSET)
+            atom.SetAtomMapNum(0)
+        else:
+            original_atom = mol_rdkit.GetAtomWithIdx(idxs[map_num - 1])
+
+        if original_atom.GetAtomicNum() == 1:
+            continue
+
+        neighbours = [n.GetIdx() for n in original_atom.GetNeighbors()]
+        hydrogens = [
+            n.GetIdx() for n in original_atom.GetNeighbors() if n.GetAtomicNum() == 1
+        ]
+        if atoms_to_include.issuperset(hydrogens):
+            atom.ExpandQuery(
+                rdqueries.HCountEqualsQueryAtom(
+                    original_atom.GetTotalNumHs(includeNeighbors=True)
+                )
+            )
+        if atoms_to_include.issuperset(neighbours):
+            atom.ExpandQuery(
+                rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
+            )
+
+    return Chem.MolToSmarts(query_mol)
 
 
 def _remove_redundant_smarts(

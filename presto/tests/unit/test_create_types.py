@@ -218,7 +218,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             2,
-            "[#6&!H0&!H1&!H2:1]-[#6&!H0&!H1&!H2:2]",
+            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&!H2&H3&X4:2]",
         ),
         # Ethane, no extension
         (
@@ -234,7 +234,7 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             1,
             2,
-            "[#6&!H0&!H1&!H2:1]-[#6&!H0&!H1&!H2:2]",
+            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&!H2&H3&X4:2]",
         ),
         # Propane, angle, full extension
         (
@@ -242,7 +242,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2),
             -1,
             3,
-            "[#6&!H0&!H1&!H2:1]-[#6&!H0&!H1:2]-[#6&!H0&!H1&!H2:3]",
+            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6&!H0&!H1&!H2&H3&X4:3]",
         ),
         # Butane, proper torsion, full extension
         (
@@ -250,7 +250,7 @@ class TestAddParameterWithOverwrite:
             (0, 1, 2, 3),
             -1,
             4,
-            "[#6&!H0&!H1&!H2:1]-[#6&!H0&!H1:2]-[#6&!H0&!H1:3]-[#6&!H0&!H1&!H2:4]",
+            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6&!H0&!H1&H2&X4:3]-[#6&!H0&!H1&!H2&H3&X4:4]",
         ),
         # Pyridine, full extension
         (
@@ -258,7 +258,16 @@ class TestAddParameterWithOverwrite:
             (0, 1),
             -1,
             6,
-            "[#6&!H0:1]1:[#6&!H0:2]:[#6&!H0]:[#7]:[#6&!H0]:[#6&!H0]:1",
+            "[#6&!H0&H1&X3:1]1:[#6&!H0&H1&X3:2]:[#6&!H0&H1&X3]:[#7&H0&X2]:[#6&!H0&H1&X3]:[#6&!H0&H1&X3]:1",
+        ),
+        # Propane, bond, extend 1 bond: the boundary carbon has Hs outside the
+        # pattern, so it gets no H count or degree
+        (
+            "[C:1]([C:2]([C:3]([H:9])([H:10])[H:11])([H:7])[H:8])([H:4])([H:5])[H:6]",
+            (0, 1),
+            1,
+            3,
+            "[#6&!H0&!H1&!H2&H3&X4:1]-[#6&!H0&!H1&H2&X4:2]-[#6]",
         ),
         # Pyridine, improper torsion, extend 2 bonds
         (
@@ -266,7 +275,7 @@ class TestAddParameterWithOverwrite:
             (3, 4, 9, 5),
             2,
             7,  # Should include 1 hydrogen explicitly
-            "[#6&!H0]1:[#6]:[#6&!H0]:[#7:1]:[#6:2](:[#6&!H0:4]:1)-[H:3]",
+            "[#6&!H0&H1&X3]1:[#6]:[#6&!H0&H1&X3]:[#7&H0&X2:1]:[#6&H1&X3:2](:[#6&!H0&H1&X3:4]:1)-[#1:3]",
         ),
     ],
 )
@@ -292,6 +301,94 @@ def test_create_smarts(
 
     if expected_smarts is not None:
         assert smarts == expected_smarts
+
+
+def _symmetry_class(rdkit_mol: Chem.Mol, atom_indices: tuple[int, ...]) -> tuple:
+    """Return a key shared by symmetry-equivalent valence terms (either direction)."""
+    ranks = list(Chem.CanonicalRankAtoms(rdkit_mol, breakTies=False))
+    forward = tuple(ranks[i] for i in atom_indices)
+    return min(forward, forward[::-1])
+
+
+class TestExactAtomQueries:
+    """Tests that bespoke SMARTS use exact H counts and degrees where they can."""
+
+    @pytest.mark.parametrize(
+        "small_smiles, large_smiles",
+        [
+            ("CCC", "CCCC"),  # extra carbon on a CH3
+            ("CSC", "CS(=O)C"),  # S can take an extra neighbour with the same H count
+        ],
+    )
+    def test_whole_molecule_types_do_not_match_larger_molecules(
+        self, small_smiles, large_smiles
+    ):
+        """Whole-molecule types only match the molecule they were made for."""
+        small = openff.toolkit.Molecule.from_smiles(small_smiles)
+        large = openff.toolkit.Molecule.from_smiles(large_smiles)
+
+        # An H-C-X angle: the mapped H used to weaken the H count on its carbon
+        smarts = _create_smarts(small, (3, 0, 1), max_extend_distance=-1)
+
+        assert small.chemical_environment_matches(smarts)
+        assert not large.chemical_environment_matches(smarts)
+
+    @pytest.mark.parametrize(
+        "smiles, max_extend_distance",
+        [("CCCC", 1), ("CCCCC", 2)],
+    )
+    def test_one_torsion_type_per_symmetry_class(self, smiles, max_extend_distance):
+        """Each symmetry class of torsions gets its own type.
+
+        With lower-bound H counts, butane at n = 1 had 4 types for its 5 classes,
+        because the type for the terminal H-C-C-H torsions also matched the central
+        ones.
+        """
+        mol = openff.toolkit.Molecule.from_smiles(smiles)
+        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        settings = {
+            "ProperTorsions": TypeGenerationSettings(
+                max_extend_distance=max_extend_distance, exclude=[]
+            )
+        }
+
+        ff_with_types = add_types_to_forcefield(mol, ff, settings)
+        labels = ff_with_types.label_molecules(mol.to_topology())[0]["ProperTorsions"]
+
+        rdkit_mol = mol.to_rdkit()
+        ids_by_class: dict[tuple, set[str]] = {}
+        for atom_indices, param in labels.items():
+            ids_by_class.setdefault(
+                _symmetry_class(rdkit_mol, atom_indices), set()
+            ).add(param.id)
+
+        assert all(len(ids) == 1 for ids in ids_by_class.values())
+        all_ids = set.union(*ids_by_class.values())
+        assert len(all_ids) == len(ids_by_class)
+
+    @pytest.mark.parametrize(
+        "smiles",
+        [
+            "CCC[NH3+]",  # protonated amine
+            "c1cc[nH+]cc1",  # pyridinium
+            "C[N+](=O)[O-]",  # nitro
+            "CS(=O)c1ccccc1",  # sulfoxide and aromatic ring
+            "CC(=O)[O-]",  # carboxylate
+        ],
+    )
+    @pytest.mark.parametrize("max_extend_distance", [0, 1, 2, -1])
+    def test_types_match_their_own_terms(self, smiles, max_extend_distance):
+        """The type made for each valence term matches that term."""
+        mol = openff.toolkit.Molecule.from_smiles(smiles, allow_undefined_stereo=True)
+        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+
+        for handler_name in ["Bonds", "Angles", "ProperTorsions", "ImproperTorsions"]:
+            handler = ff.get_parameter_handler(handler_name)
+            for atom_indices in handler.find_matches(mol.to_topology()):
+                smarts = _create_smarts(mol, atom_indices, max_extend_distance)
+                assert tuple(atom_indices) in mol.chemical_environment_matches(
+                    smarts
+                ), (handler_name, atom_indices, smarts)
 
 
 class TestRemoveStereochemicalInformation:
@@ -706,9 +803,10 @@ class TestAddTypesToForcefield:
 
         original_count = len(ff.get_parameter_handler("Bonds").parameters)
 
-        # Test with limited extension
+        # Test with no extension. With max_extend_distance=1 every heavy atom of
+        # butane is fully described, so it gives the same types as -1
         type_gen_settings_limited = {
-            "Bonds": TypeGenerationSettings(max_extend_distance=1, exclude=[]),
+            "Bonds": TypeGenerationSettings(max_extend_distance=0, exclude=[]),
         }
         ff_limited = add_types_to_forcefield(mol, ff, type_gen_settings_limited)
         count_limited = len(ff_limited.get_parameter_handler("Bonds").parameters)

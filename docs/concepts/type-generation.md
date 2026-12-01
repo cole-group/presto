@@ -30,6 +30,16 @@ With `-1` (the default), every atom in the molecule is encoded into every SMIRKS
 
 The smaller the number, the more SMIRKS collisions across molecules in a congeneric series — i.e. the more **parameter sharing** you get.
 
+## How atoms are described
+
+Hydrogens that are not tagged are merged into their heavy atom, because this makes SMARTS matching much faster. Each heavy atom is then described as follows:
+
+- If all of its hydrogens are in the pattern, it gets an exact hydrogen count (`H2` means exactly 2 hydrogens).
+- If all of its neighbours are in the pattern, it also gets an exact degree (`X4` means exactly 4 neighbours, hydrogens included).
+- Atoms at the edge of a finite pattern, with some neighbours outside it, get only their element, aromaticity and charge.
+
+With `-1`, every atom is fully described. A whole-molecule type therefore only matches the molecule it was made for, and never part of a larger molecule. With a finite `max_extend_distance`, the exact counts stop a type from matching other, non-equivalent atoms in the same environment. For example, the type for the terminal H-C-C-H torsions of butane does not also match the central ones.
+
 ## `include` vs `exclude` (mutually exclusive)
 
 `TypeGenerationSettings` has two list fields that filter which parameters get bespoke types at all:

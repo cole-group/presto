@@ -14,6 +14,7 @@
 - The regularisation loss is divided by the number of regularised parameters with a non-zero weight instead of the effective sample size of the weights. The two agree when the non-zero weights are equal, so only a `regularize` config with unequal non-zero weights gives a different loss.
 - `compute_overall_loss_and_grad`, `compute_overall_loss_hessian`, `get_loss_closure_fn`, `compute_dataset_loss_and_grad` and the training functions take new optional `molecule_weights` arguments.
 - `predict_with_weights` returns a `Prediction` named tuple, which also holds the relative conformer weights and entry sizes, instead of a 6-tuple.
+- Bespoke types now give each heavy atom an exact hydrogen count when all of its hydrogens are in the pattern, and an exact degree when all of its neighbours are in the pattern. Types are stricter, so typing and fits change, including runs with the default settings. Bespoke force fields made with earlier versions have looser types than new ones. See [How atoms are described](concepts/type-generation.md#how-atoms-are-described).
 
 ### Features
 
@@ -26,6 +27,7 @@
 
 ### Fixes
 
+- Bespoke types could match terms of other symmetry classes, because hydrogen counts were lower bounds and every tagged hydrogen made its heavy atom's count one weaker. For example, with `max_extend_distance: 1` the type for the terminal H-C-C-H torsions of butane also matched the central ones, so butane got 4 torsion types for 5 classes. Whole-molecule types could also match larger molecules (propane types matched butane).
 - Expanding the torsions of the initial force field (`expand_torsions`, on by default) no longer changes their energies. It discarded `idivf` without dividing `k` by it, so in Sage 2.3.0 the t93 (C-O-H) and t95 (ether) barriers were 3x too high, and it dropped terms with periodicities above 4 (t155, t156) or repeated periodicities (t25, t26). Every existing term is now kept, with `k` divided by `idivf`, and only the missing periodicities are added. This mainly affects use of the non-trained Sage types in the resulting force field, but also has a small effect on fits of molecules with these torsions through the starting values and regularisation targets of the bespoke terms.
 - Conformers with NaN reference energies or forces are masked out of the loss, so they no longer make the loss or its gradient NaN.
 - Outlier filtering and merging work on `pre_computed` datasets without weight columns.
