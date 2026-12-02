@@ -8,6 +8,9 @@ import smee
 from descent.train import ParameterConfig, Trainable
 from openff.toolkit import ForceField, Molecule
 
+SAGE = "openff_unconstrained-2.3.0.offxml"
+"""The OpenFF force field that tests start from."""
+
 MODEL_REQUIRED_PACKAGE = {
     "aceff-2.0": "torchmdnet",
     "mace-off23-small": "mace",
@@ -81,7 +84,7 @@ def ethanol_with_conformers():
 @pytest.fixture
 def simple_force_field():
     """Simple OpenFF force field for testing."""
-    return ForceField("openff_unconstrained-2.3.0.offxml")
+    return ForceField(SAGE)
 
 
 @pytest.fixture

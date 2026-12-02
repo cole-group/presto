@@ -13,6 +13,7 @@ from openff.toolkit import ForceField, Molecule
 
 from presto.data_utils import create_dataset_with_uniform_weights
 from presto.loss import DatasetLoss, LossRecord, Prediction
+from presto.tests.conftest import SAGE
 from presto.writers import (
     get_potential_comparison,
     get_potential_summary,
@@ -199,7 +200,7 @@ def test_report_appends_row_for_each_dataset(tmp_path):
     """The Levenberg-Marquardt reporter appends one row covering every dataset."""
     mol = Molecule.from_smiles("CCO")
     mol.generate_conformers(n_conformers=1)
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
     interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
     tensor_ff, [tensor_top] = smee.converters.convert_interchange(interchange)
     trainable = Trainable(

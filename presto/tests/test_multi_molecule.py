@@ -10,6 +10,7 @@ from presto.settings import (
     ParamSettings,
     TypeGenerationSettings,
 )
+from presto.tests.conftest import SAGE
 
 
 class TestMultiMoleculeParameterisation:
@@ -64,7 +65,7 @@ class TestMultiMoleculeParameterisation:
             Molecule.from_smiles("CCCC", allow_undefined_stereo=True),
         ]
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -117,7 +118,7 @@ class TestMultiMoleculeTypeGeneration:
     def test_type_generation_single_molecule(self):
         """Test type generation with single molecule as list."""
         mol = Molecule.from_smiles("CCO", allow_undefined_stereo=True)
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         original_count = len(ff.get_parameter_handler("Bonds").parameters)
 
@@ -137,7 +138,7 @@ class TestMultiMoleculeTypeGeneration:
             Molecule.from_smiles("CC", allow_undefined_stereo=True),
             Molecule.from_smiles("CCC", allow_undefined_stereo=True),
         ]
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         original_count = len(ff.get_parameter_handler("Bonds").parameters)
 
@@ -158,7 +159,7 @@ class TestMultiMoleculeTypeGeneration:
             Molecule.from_smiles("CCC", allow_undefined_stereo=True),
             Molecule.from_smiles("CCCC", allow_undefined_stereo=True),
         ]
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),

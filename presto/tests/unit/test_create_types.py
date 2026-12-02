@@ -19,6 +19,7 @@ from presto.create_types import (
     add_types_to_forcefield,
 )
 from presto.settings import TypeGenerationSettings
+from presto.tests.conftest import SAGE
 
 
 class TestAddParameterWithOverwrite:
@@ -26,7 +27,7 @@ class TestAddParameterWithOverwrite:
 
     def test_add_new_parameter(self):
         """Test adding a new bond parameter to a handler."""
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         bond_handler = ff.get_parameter_handler("Bonds")
 
         original_count = len(bond_handler.parameters)
@@ -54,7 +55,7 @@ class TestAddParameterWithOverwrite:
 
     def test_overwrite_existing_parameter(self):
         """Test overwriting an existing parameter with the same SMIRKS."""
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         bond_handler = ff.get_parameter_handler("Bonds")
 
         # Find an existing parameter to overwrite
@@ -89,7 +90,7 @@ class TestAddParameterWithOverwrite:
 
     def test_parameter_preserves_position_on_overwrite(self):
         """Test that overwriting a parameter preserves its position in the handler."""
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         bond_handler = ff.get_parameter_handler("Bonds")
 
         # Get the 5th parameter (arbitrary choice)
@@ -124,7 +125,7 @@ class TestAddParameterWithOverwrite:
 
     def test_add_multiple_new_parameters(self):
         """Test adding multiple new parameters sequentially."""
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         bond_handler = ff.get_parameter_handler("Bonds")
 
         original_count = len(bond_handler.parameters)
@@ -167,7 +168,7 @@ class TestAddParameterWithOverwrite:
 
     def test_mixed_add_and_overwrite(self):
         """Test a mix of adding new parameters and overwriting existing ones."""
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         bond_handler = ff.get_parameter_handler("Bonds")
 
         original_count = len(bond_handler.parameters)
@@ -433,7 +434,7 @@ class TestExactAtomQueries:
         matched the central ones.
         """
         mol = openff.toolkit.Molecule.from_smiles(smiles)
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         settings = {
             "ProperTorsions": TypeGenerationSettings(
                 max_extend_distance=max_extend_distance, exclude=[]
@@ -468,7 +469,7 @@ class TestExactAtomQueries:
     def test_types_match_their_own_terms(self, smiles, max_extend_distance):
         """The type made for each valence term matches that term."""
         mol = openff.toolkit.Molecule.from_smiles(smiles, allow_undefined_stereo=True)
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         for handler_name in ["Bonds", "Angles", "ProperTorsions", "ImproperTorsions"]:
             handler = ff.get_parameter_handler(handler_name)
@@ -555,7 +556,7 @@ class TestProperTorsionsFromCentralBond:
         new_mol = openff.toolkit.Molecule.from_smiles(
             new_smiles, allow_undefined_stereo=True
         )
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         settings = {
             "ProperTorsions": TypeGenerationSettings(
                 max_extend_distance=max_extend_distance, exclude=[]
@@ -627,7 +628,7 @@ class TestRemoveRedundantSmarts:
     def test_removes_unused_bespoke_parameters(self):
         """Test that unused parameters with id_substring are removed."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")  # Ethanol
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Add a bespoke parameter that will be used
         bond_handler = ff.get_parameter_handler("Bonds")
@@ -676,7 +677,7 @@ class TestRemoveRedundantSmarts:
     def test_does_not_remove_non_bespoke_parameters(self):
         """Test that parameters without id_substring are never removed."""
         mol = openff.toolkit.Molecule.from_smiles("C")  # Methane (very simple)
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         original_bond_count = len(ff.get_parameter_handler("Bonds").parameters)
 
@@ -692,7 +693,7 @@ class TestRemoveRedundantSmarts:
         mol1 = openff.toolkit.Molecule.from_smiles("CC")  # Ethane
         mol2 = openff.toolkit.Molecule.from_smiles("CCO")  # Ethanol
 
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
         bond_handler = ff.get_parameter_handler("Bonds")
 
         # Create a SMARTS that matches ethanol but not ethane
@@ -729,7 +730,7 @@ class TestRemoveRedundantSmarts:
     def test_none_id_substring_does_nothing(self):
         """Test that passing None for id_substring doesn't remove anything."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         bond_handler = ff.get_parameter_handler("Bonds")
 
@@ -756,7 +757,7 @@ class TestRemoveRedundantSmarts:
 
     def test_empty_molecule_list(self):
         """Test with empty molecule list."""
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         bond_handler = ff.get_parameter_handler("Bonds")
 
@@ -782,7 +783,7 @@ class TestRemoveRedundantSmarts:
     def test_single_molecule_as_object(self):
         """Test that single molecule (not in list) works correctly."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         bond_handler = ff.get_parameter_handler("Bonds")
 
@@ -808,7 +809,7 @@ class TestRemoveRedundantSmarts:
     def test_multiple_handlers(self):
         """Test that redundancy removal works across multiple handlers."""
         mol = openff.toolkit.Molecule.from_smiles("CC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Add unused parameters to multiple handlers
         bond_handler = ff.get_parameter_handler("Bonds")
@@ -857,7 +858,7 @@ class TestAddTypesToForcefield:
     def test_basic_usage(self):
         """Test basic usage with benzene."""
         mol = openff.toolkit.Molecule.from_smiles("c1ccccc1")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Get original counts
         original_bond_count = len(ff.get_parameter_handler("Bonds").parameters)
@@ -885,7 +886,7 @@ class TestAddTypesToForcefield:
     def test_with_exclusions(self):
         """Test with excluded SMIRKS patterns."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Get a parameter to exclude
         bond_handler = ff.get_parameter_handler("Bonds")
@@ -916,7 +917,7 @@ class TestAddTypesToForcefield:
     def test_multiple_handlers(self):
         """Test adding types to multiple handlers."""
         mol = openff.toolkit.Molecule.from_smiles("CC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Get original counts for multiple handlers
         original_counts = {
@@ -947,7 +948,7 @@ class TestAddTypesToForcefield:
     def test_force_field_not_modified(self):
         """Test that original force field is not modified."""
         mol = openff.toolkit.Molecule.from_smiles("CC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         original_bond_count = len(ff.get_parameter_handler("Bonds").parameters)
 
@@ -969,7 +970,7 @@ class TestAddTypesToForcefield:
     def test_empty_settings(self):
         """Test with empty type generation settings."""
         mol = openff.toolkit.Molecule.from_smiles("CC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         original_bond_count = len(ff.get_parameter_handler("Bonds").parameters)
 
@@ -985,7 +986,7 @@ class TestAddTypesToForcefield:
     def test_different_extension_distances(self):
         """Test with different max_extend_distance values."""
         mol = openff.toolkit.Molecule.from_smiles("CCCC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         original_count = len(ff.get_parameter_handler("Bonds").parameters)
 
@@ -1015,7 +1016,7 @@ class TestAddTypesToForcefield:
     def test_stereochemistry_removed_on_copy_with_warning(self, smiles):
         """Stereo should be stripped on copied molecules and emit a warning."""
         mol = openff.toolkit.Molecule.from_smiles(smiles)
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         original_atom_stereo = [atom.stereochemistry for atom in mol.atoms]
         original_bond_stereo = [
@@ -1045,7 +1046,7 @@ class TestAddTypesToForcefieldExtended:
     def test_with_include_restrictions(self):
         """Test add_types_to_forcefield with include restrictions."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Get a specific SMIRKS to include
         bond_handler = ff.get_parameter_handler("Bonds")
@@ -1071,7 +1072,7 @@ class TestAddTypesToForcefieldExtended:
         """Test that identical substructures across molecules are deduplicated."""
         mol1 = openff.toolkit.Molecule.from_smiles("CC")
         mol2 = openff.toolkit.Molecule.from_smiles("CCC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -1094,7 +1095,7 @@ class TestAddTypesToForcefieldExtended:
     def test_single_molecule_as_object_vs_list(self):
         """Test that single molecule works both as object and as list."""
         mol = openff.toolkit.Molecule.from_smiles("CC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -1115,7 +1116,7 @@ class TestAddTypesToForcefieldExtended:
     def test_complex_molecule_types(self):
         """Test with a more complex molecule."""
         mol = openff.toolkit.Molecule.from_smiles("c1ccccc1CCO")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=1, exclude=[]),
@@ -1142,7 +1143,7 @@ class TestAddTypesToForcefieldExtended:
     def test_varied_max_extend_distances(self):
         """Test different max_extend_distance for different handlers."""
         mol = openff.toolkit.Molecule.from_smiles("CCCC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Different extension distances
         type_gen_settings = {
@@ -1169,7 +1170,7 @@ class TestAddTypesToForcefieldExtended:
             openff.toolkit.Molecule.from_smiles("CCCCCCCC"),  # Octane
             openff.toolkit.Molecule.from_smiles("c1ccccc1"),  # Benzene
         ]
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -1195,7 +1196,7 @@ class TestAddTypesToForcefieldExtended:
     def test_molecule_assigned_only_bespoke_valence_types(self, smiles):
         """Generated FF should assign only bespoke valence parameters."""
         mol = openff.toolkit.Molecule.from_smiles(smiles)
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         valence_handlers = (
             "Bonds",
@@ -1230,7 +1231,7 @@ class TestAddTypesToForcefieldExtended:
     def test_add_types_increases_parameter_count(self, smiles):
         """add_types_to_forcefield should increase counts for matching valence handlers."""
         mol = openff.toolkit.Molecule.from_smiles(smiles)
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         valence_handlers = (
             "Bonds",
@@ -1273,7 +1274,7 @@ class TestEdgeCases:
     def test_empty_force_field_handlers(self):
         """Test behavior with minimal force field."""
         mol = openff.toolkit.Molecule.from_smiles("C")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         # Try with handler that has few matches
         type_gen_settings = {
@@ -1290,7 +1291,7 @@ class TestEdgeCases:
     def test_molecule_with_no_matching_parameters(self):
         """Test with parameter handlers that don't match the molecule."""
         mol = openff.toolkit.Molecule.from_smiles("C")  # No proper torsions
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "ProperTorsions": TypeGenerationSettings(
@@ -1310,7 +1311,7 @@ class TestEdgeCases:
     def test_very_small_max_extend_distance(self):
         """Test with max_extend_distance=0."""
         mol = openff.toolkit.Molecule.from_smiles("CCCCCC")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=0, exclude=[]),
@@ -1327,7 +1328,7 @@ class TestEdgeCases:
     def test_charged_molecule(self):
         """Test with a charged molecule."""
         mol = openff.toolkit.Molecule.from_smiles("[NH4+]")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -1342,7 +1343,7 @@ class TestEdgeCases:
     def test_aromatic_molecule(self):
         """Test with aromatic molecule."""
         mol = openff.toolkit.Molecule.from_smiles("c1ccccc1")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -1363,7 +1364,7 @@ class TestEdgeCases:
     def test_molecule_with_stereochemistry(self):
         """Test with stereochemistry."""
         mol = openff.toolkit.Molecule.from_smiles("C[C@H](O)N")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -1384,7 +1385,7 @@ class TestEdgeCases:
         differently, so it's important to check we get usable types.
         """
         mol = openff.toolkit.Molecule.from_smiles("O=[S@@](C)c1ccccc1")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         type_gen_settings = {
             "Bonds": TypeGenerationSettings(max_extend_distance=-1, exclude=[]),
@@ -1435,7 +1436,7 @@ class TestAddLibraryChargesToForcefield:
         """New l-bespoke library charges are added and the original FF is untouched."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")
         mol.assign_partial_charges("mmff94")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         original_count = len(ff.get_parameter_handler("LibraryCharges").parameters)
 
@@ -1455,7 +1456,7 @@ class TestAddLibraryChargesToForcefield:
         """Interchange assigns exactly the input partial charges to every atom."""
         mol = openff.toolkit.Molecule.from_smiles("CO")
         mol.assign_partial_charges("mmff94")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         ff_with_charges = add_library_charges_to_forcefield(mol, ff)
 
@@ -1471,7 +1472,7 @@ class TestAddLibraryChargesToForcefield:
         charges = [0.28, -0.68, 0.05, -0.05, 0.0, 0.40]
         assert abs(sum(charges)) < 1e-9
         mol.partial_charges = np.array(charges) * unit.elementary_charge
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         ff_with_charges = add_library_charges_to_forcefield(mol, ff)
 
@@ -1486,7 +1487,7 @@ class TestAddLibraryChargesToForcefield:
     def test_missing_partial_charges_raises(self):
         """A molecule without partial charges raises a clear error."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         with pytest.raises(ValueError, match="missing partial charges"):
             add_library_charges_to_forcefield(mol, ff)
@@ -1496,7 +1497,7 @@ class TestAddLibraryChargesToForcefield:
         mol = openff.toolkit.Molecule.from_smiles("CO")
         charges = [0.5, -0.68, 0.0, 0.0, 0.0, 0.40]  # sums to 0.22, not 0
         mol.partial_charges = np.array(charges) * unit.elementary_charge
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         with pytest.raises(ValueError, match="formal charge"):
             add_library_charges_to_forcefield(mol, ff)
@@ -1511,7 +1512,7 @@ class TestAddLibraryChargesToForcefield:
         mol_b = openff.toolkit.Molecule.from_smiles("CCO")
         for mol in (mol_a, mol_b):
             mol.assign_partial_charges("mmff94")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         ff_with_charges = add_library_charges_to_forcefield([mol_a, mol_b], ff)
 
@@ -1524,7 +1525,7 @@ class TestAddLibraryChargesToForcefield:
         """Symmetry-equivalent atoms collapse onto a single library charge."""
         mol = openff.toolkit.Molecule.from_smiles("CCO")  # ethanol, 9 atoms
         mol.assign_partial_charges("mmff94")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         ff_with_charges = add_library_charges_to_forcefield(mol, ff)
         bespoke = [
@@ -1543,7 +1544,7 @@ class TestAddLibraryChargesToForcefield:
         """An ion reproduces its non-zero net charge."""
         mol = openff.toolkit.Molecule.from_smiles("[NH4+]")
         mol.assign_partial_charges("mmff94")
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
 
         ff_with_charges = add_library_charges_to_forcefield(mol, ff)
 
