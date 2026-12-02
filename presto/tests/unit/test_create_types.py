@@ -12,8 +12,8 @@ from rdkit import Chem
 
 from presto.create_types import (
     _add_parameter_with_overwrite,
-    _create_bespoke_smarts,
     _create_smarts,
+    _create_smarts_for_handler,
     _remove_redundant_smarts,
     _remove_stereochemical_information,
     add_library_charges_to_forcefield,
@@ -497,7 +497,7 @@ class TestProperTorsionsFromCentralBond:
         """A distance of 0 adds only the mapped atoms to the central atoms.
 
         This is the distance passed to ``_create_smarts``. No setting gives it for
-        proper torsions, because ``_create_bespoke_smarts`` adds one to the
+        proper torsions, because ``_create_smarts_for_handler`` adds one to the
         setting.
         """
         # Propane H-C-C-C torsion: the central atoms are carbons 0 and 1
@@ -513,7 +513,7 @@ class TestProperTorsionsFromCentralBond:
     def test_extend_from_central_atoms_at_one(self):
         """A distance of 1 includes and describes all neighbours of the central atoms.
 
-        ``_create_bespoke_smarts`` passes this distance for a proper torsion
+        ``_create_smarts_for_handler`` passes this distance for a proper torsion
         setting of 0.
         """
         mol = openff.toolkit.Molecule.from_mapped_smiles(
@@ -564,7 +564,7 @@ class TestProperTorsionsFromCentralBond:
         atom_indices = (1, 0, 2, 3) if handler_name == "ImproperTorsions" else (0, 1, 2)
         atom_indices = atom_indices[:2] if handler_name == "Bonds" else atom_indices
 
-        assert _create_bespoke_smarts(
+        assert _create_smarts_for_handler(
             mol, atom_indices, handler_name, max_extend_distance
         ) == _create_smarts(mol, atom_indices, max_extend_distance)
 
@@ -576,7 +576,7 @@ class TestProperTorsionsFromCentralBond:
         isobutane = openff.toolkit.Molecule.from_smiles("CC(C)C")
 
         for torsion in [(2, 1, 0, 3), (6, 1, 0, 3)]:  # C-C-C-H and H-C-C-H
-            smarts = _create_bespoke_smarts(propane, torsion, "ProperTorsions", 0)
+            smarts = _create_smarts_for_handler(propane, torsion, "ProperTorsions", 0)
             assert not isobutane.chemical_environment_matches(smarts), smarts
 
     @pytest.mark.parametrize(

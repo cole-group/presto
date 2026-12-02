@@ -164,7 +164,7 @@ def _create_smarts(
     return Chem.MolToSmarts(query_mol)
 
 
-def _create_bespoke_smarts(
+def _create_smarts_for_handler(
     mol: openff.toolkit.Molecule,
     atom_indices: tuple[int, ...],
     handler_name: str,
@@ -371,7 +371,7 @@ def add_types_to_forcefield(
                 if settings.include and original_smirks not in settings.include:
                     continue
 
-                bespoke_smarts = _create_bespoke_smarts(
+                bespoke_smarts = _create_smarts_for_handler(
                     mol, atom_indices, handler_name, settings.max_extend_distance
                 )
 
