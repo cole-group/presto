@@ -72,7 +72,7 @@ Hydrogens that are not tagged are merged into their heavy atom, because this mak
 - It gets its element, exact degree (`X4` means exactly 4 neighbours, hydrogens included) and formal charge (`+0` for neutral atoms).
 - It gets a minimum hydrogen count: the number of its hydrogens in the pattern, tagged ones included. SMARTS writes this as the counts it excludes (`!H0&!H1` means at least 2 hydrogens).
 
-If all the neighbours of an atom are in the pattern, the degree and the minimum hydrogen count together fix its exact number of hydrogens. At the edge of a finite pattern, some neighbours are outside the pattern. There, the minimum counts only the hydrogens in the pattern, so the type says nothing about what the other neighbours are. Bond orders and aromaticity are kept in the bond types, though atom types do not include aromaticity. 
+If all the neighbours of an atom are in the pattern, the degree and the minimum hydrogen count together fix its exact number of hydrogens. At the edge of a finite pattern, some neighbours are outside the pattern. There, the minimum counts only the hydrogens in the pattern, so the type says nothing about what the other neighbours are. Bond orders and aromaticity are kept in the bond types, though atom types do not include aromaticity.
 
 With `-1`, every atom is fully described. A whole-molecule type therefore only matches the molecule it was made for, and never part of a larger molecule. With a finite `max_extend_distance`, the degrees and hydrogen counts stop a type from matching other, non-equivalent atoms in the same environment. For example, the type for the terminal H-C-C-H torsions of butane does not also match the central ones.
 
