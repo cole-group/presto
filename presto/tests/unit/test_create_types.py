@@ -493,7 +493,12 @@ class TestProperTorsionsFromCentralBond:
         )
 
     def test_extend_from_central_atoms_at_zero(self):
-        """At 0, only the mapped atoms are added to the central atoms."""
+        """A distance of 0 adds only the mapped atoms to the central atoms.
+
+        This is the distance passed to ``_create_smarts``. No setting gives it for
+        proper torsions, because ``add_types_to_forcefield`` adds one to the
+        setting.
+        """
         # Propane H-C-C-C torsion: the central atoms are carbons 0 and 1
         mol = openff.toolkit.Molecule.from_mapped_smiles(
             "[C:1]([C:2]([C:3]([H:9])([H:10])[H:11])([H:7])[H:8])([H:4])([H:5])[H:6]"
@@ -505,7 +510,11 @@ class TestProperTorsionsFromCentralBond:
         assert smarts == "[#6&!H0&X4&+0:2](-[#6&X4&+0:3]-[#6&X4&+0:4])-[#1:1]"
 
     def test_extend_from_central_atoms_at_one(self):
-        """At 1, all neighbours of the central atoms are included and described."""
+        """A distance of 1 includes and describes all neighbours of the central atoms.
+
+        ``add_types_to_forcefield`` passes this distance for a proper torsion
+        setting of 0.
+        """
         mol = openff.toolkit.Molecule.from_mapped_smiles(
             "[C:1]([C:2]([C:3]([H:9])([H:10])[H:11])([H:7])[H:8])([H:4])([H:5])[H:6]"
         )
@@ -515,6 +524,34 @@ class TestProperTorsionsFromCentralBond:
         assert smarts == (
             "[#6&!H0&!H1&!H2&X4&+0:2](-[#6&!H0&!H1&X4&+0:3]-[#6&X4&+0:4])-[#1:1]"
         )
+
+    def test_setting_of_zero_includes_all_neighbours_of_the_central_atoms(self):
+        """A proper torsion setting of 0 extends one bond from the central atoms."""
+        mol = openff.toolkit.Molecule.from_smiles("CCCC")
+        settings = {
+            "ProperTorsions": TypeGenerationSettings(max_extend_distance=0, exclude=[])
+        }
+
+        ff_with_types = add_types_to_forcefield(mol, ForceField(SAGE), settings)
+        labels = ff_with_types.label_molecules(mol.to_topology())[0]["ProperTorsions"]
+
+        n_atoms = []
+        for torsion, param in labels.items():
+            # Untagged hydrogens are merged, so the pattern holds the tagged atoms
+            # and the heavy neighbours of the central atoms.
+            heavy_neighbours = {
+                neighbour.molecule_atom_index
+                for central in torsion[1:3]
+                for neighbour in mol.atom(central).bonded_atoms
+                if neighbour.atomic_number != 1
+            }
+            expected = len(set(torsion) | heavy_neighbours)
+            assert "bespoke" in param.id
+            assert Chem.MolFromSmarts(param.smirks).GetNumAtoms() == expected
+            n_atoms.append(expected)
+
+        # The H-C-C-H torsions about the central bond bring in both end carbons.
+        assert max(n_atoms) == 6
 
     def test_torsions_about_a_bond_match_together(self):
         """Propane C-C-C-H and H-C-C-H types agree on whether they match isobutane."""
