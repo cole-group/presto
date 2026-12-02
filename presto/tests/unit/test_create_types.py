@@ -334,9 +334,10 @@ class TestExactAtomQueries:
         assert not large.chemical_environment_matches(smarts)
 
     def test_neutral_atoms_do_not_match_charged_atoms(self):
-        """Neutral atoms get a charge of +0, which SMARTS only writes for ions.
+        """Neutral atoms get an explicit charge of +0.
 
-        Without it, the C-N type of trimethylamine matched the C-N bond of
+        RDKit's ``MolToSmarts`` writes no charge for neutral atoms, and an atom
+        with no charge in SMARTS matches any charge. Without the +0, the C-N type of trimethylamine matched the C-N bond of
         nitromethane, whose nitrogen is also bonded to three atoms but is charged.
         """
         amine = openff.toolkit.Molecule.from_smiles("CN(C)C")
