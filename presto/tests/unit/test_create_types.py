@@ -12,6 +12,7 @@ from rdkit import Chem
 
 from presto.create_types import (
     _add_parameter_with_overwrite,
+    _create_bespoke_smarts,
     _create_smarts,
     _remove_redundant_smarts,
     _remove_stereochemical_information,
@@ -496,7 +497,7 @@ class TestProperTorsionsFromCentralBond:
         """A distance of 0 adds only the mapped atoms to the central atoms.
 
         This is the distance passed to ``_create_smarts``. No setting gives it for
-        proper torsions, because ``add_types_to_forcefield`` adds one to the
+        proper torsions, because ``_create_bespoke_smarts`` adds one to the
         setting.
         """
         # Propane H-C-C-C torsion: the central atoms are carbons 0 and 1
@@ -512,7 +513,7 @@ class TestProperTorsionsFromCentralBond:
     def test_extend_from_central_atoms_at_one(self):
         """A distance of 1 includes and describes all neighbours of the central atoms.
 
-        ``add_types_to_forcefield`` passes this distance for a proper torsion
+        ``_create_bespoke_smarts`` passes this distance for a proper torsion
         setting of 0.
         """
         mol = openff.toolkit.Molecule.from_mapped_smiles(
@@ -553,6 +554,20 @@ class TestProperTorsionsFromCentralBond:
         # The H-C-C-H torsions about the central bond bring in both end carbons.
         assert max(n_atoms) == 6
 
+    @pytest.mark.parametrize("handler_name", ["Bonds", "Angles", "ImproperTorsions"])
+    @pytest.mark.parametrize("max_extend_distance", [0, 1, -1])
+    def test_other_handlers_use_the_setting_as_it_is(
+        self, handler_name, max_extend_distance
+    ):
+        """Only proper torsions extend from the central atoms, one bond further."""
+        mol = openff.toolkit.Molecule.from_smiles("CC(C)CO")
+        atom_indices = (1, 0, 2, 3) if handler_name == "ImproperTorsions" else (0, 1, 2)
+        atom_indices = atom_indices[:2] if handler_name == "Bonds" else atom_indices
+
+        assert _create_bespoke_smarts(
+            mol, atom_indices, handler_name, max_extend_distance
+        ) == _create_smarts(mol, atom_indices, max_extend_distance)
+
     def test_torsions_about_a_bond_match_together(self):
         """Propane C-C-C-H and H-C-C-H types agree on whether they match isobutane."""
         propane = openff.toolkit.Molecule.from_mapped_smiles(
@@ -561,7 +576,7 @@ class TestProperTorsionsFromCentralBond:
         isobutane = openff.toolkit.Molecule.from_smiles("CC(C)C")
 
         for torsion in [(2, 1, 0, 3), (6, 1, 0, 3)]:  # C-C-C-H and H-C-C-H
-            smarts = _create_smarts(propane, torsion, 1, extend_from=torsion[1:3])
+            smarts = _create_bespoke_smarts(propane, torsion, "ProperTorsions", 0)
             assert not isobutane.chemical_environment_matches(smarts), smarts
 
     @pytest.mark.parametrize(

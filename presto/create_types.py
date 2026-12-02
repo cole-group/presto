@@ -164,6 +164,46 @@ def _create_smarts(
     return Chem.MolToSmarts(query_mol)
 
 
+def _create_bespoke_smarts(
+    mol: openff.toolkit.Molecule,
+    atom_indices: tuple[int, ...],
+    handler_name: str,
+    max_extend_distance: int,
+) -> str:
+    """Create the bespoke SMARTS for one valence term at a user setting.
+
+    Parameters
+    ----------
+    mol : openff.toolkit.Molecule
+        The molecule that contains the term.
+    atom_indices : tuple[int, ...]
+        The indices of the atoms in the term, in the order of the SMIRKS tags.
+    handler_name : str
+        The name of the parameter handler, for example ``"ProperTorsions"``.
+    max_extend_distance : int
+        The ``max_extend_distance`` setting for this handler. -1 means the whole
+        molecule.
+
+    Returns:
+    -------
+    str
+        The SMARTS pattern for the term.
+    """
+    if handler_name != "ProperTorsions":
+        return _create_smarts(mol, atom_indices, max_extend_distance)
+
+    # Extend from the central bond, one bond further than the distance, so that
+    # every torsion about a bond shares one environment. Otherwise torsions about
+    # the same bond with different end atoms can be typed inconsistently in new
+    # molecules.
+    return _create_smarts(
+        mol,
+        atom_indices,
+        max_extend_distance + 1 if max_extend_distance != -1 else -1,
+        extend_from=atom_indices[1:3],
+    )
+
+
 def _remove_redundant_smarts(
     mols: openff.toolkit.Molecule | list[openff.toolkit.Molecule],
     force_field: openff.toolkit.ForceField,
@@ -331,24 +371,9 @@ def add_types_to_forcefield(
                 if settings.include and original_smirks not in settings.include:
                     continue
 
-                # Create bespoke SMARTS pattern
-                if handler_name == "ProperTorsions":
-                    # Extend from the central bond, one bond further than the
-                    # distance, so that every torsion about a bond shares one
-                    # environment. Otherwise torsions about the same bond with
-                    # different end atoms can be typed inconsistently in new
-                    # molecules.
-                    distance = settings.max_extend_distance
-                    bespoke_smarts = _create_smarts(
-                        mol,
-                        atom_indices,
-                        distance + 1 if distance != -1 else -1,
-                        extend_from=atom_indices[1:3],
-                    )
-                else:
-                    bespoke_smarts = _create_smarts(
-                        mol, atom_indices, settings.max_extend_distance
-                    )
+                bespoke_smarts = _create_bespoke_smarts(
+                    mol, atom_indices, handler_name, settings.max_extend_distance
+                )
 
                 if bespoke_smarts not in smarts_to_param:
                     all_bespoke_smarts.append(bespoke_smarts)
