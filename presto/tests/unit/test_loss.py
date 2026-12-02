@@ -25,13 +25,14 @@ from presto.loss import (
     compute_regularisation_loss,
     predict_with_weights,
 )
+from presto.tests.conftest import SAGE
 
 
 @pytest.fixture
 def simple_trainable_and_params():
     """Create a simple trainable and parameters for testing."""
     mol = Molecule.from_smiles("CCO")
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
 
     import openff.interchange
 
@@ -194,7 +195,7 @@ def ethanol_ff_and_topology():
     """Create ethanol force field and topology for testing."""
     mol = Molecule.from_smiles("CCO")
     mol.generate_conformers(n_conformers=3)
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
 
     interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
 
@@ -284,7 +285,7 @@ def ethanol_trainable_and_dataset():
     """Create ethanol trainable and weighted dataset for testing."""
     mol = Molecule.from_smiles("CCO")
     mol.generate_conformers(n_conformers=3)
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
 
     interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
 
@@ -400,7 +401,7 @@ class TestPredictionLossWithWeights:
         """Test that zero energy weight excludes energy from loss."""
         mol = Molecule.from_smiles("CCO")
         mol.generate_conformers(n_conformers=2)
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         interchange = openff.interchange.Interchange.from_smirnoff(
             ff, mol.to_topology()
@@ -453,7 +454,7 @@ class TestPredictionLossWithWeights:
         """Test that NaN forces are masked out of the force loss."""
         mol = Molecule.from_smiles("CCO")
         mol.generate_conformers(n_conformers=2)
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         interchange = openff.interchange.Interchange.from_smirnoff(
             ff, mol.to_topology()
@@ -513,7 +514,7 @@ def ethanol_setup():
 
     mol = Molecule.from_smiles("CCO")
     mol.generate_conformers(n_conformers=2, rms_cutoff=0.0 * unit.angstrom)
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
 
     interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
 
@@ -574,7 +575,7 @@ class TestPredictWithWeightsMultipleEntries:
 
         mol = Molecule.from_smiles("CCO")
         mol.generate_conformers(n_conformers=3, rms_cutoff=0.0 * unit.angstrom)
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         interchange = openff.interchange.Interchange.from_smirnoff(
             ff, mol.to_topology()
@@ -874,7 +875,7 @@ def two_molecule_setup() -> TwoMoleculeSetup:
     mols = [Molecule.from_smiles("CCO"), Molecule.from_smiles("CCCN")]
     for mol in mols:
         mol.generate_conformers(n_conformers=1)
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
     interchanges = [
         openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
         for mol in mols
@@ -1995,7 +1996,7 @@ def _linear_angles_setup(config: ParameterConfig = _LINEAR_ANGLES_CONFIG):
 
     mol = Molecule.from_smiles("CCO")
     mol.generate_conformers(n_conformers=1)
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
     interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
     tensor_ff, [topology] = smee.converters.convert_interchange(interchange)
     tensor_ff = linearise_harmonics_force_field(tensor_ff, "cpu")

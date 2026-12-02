@@ -18,17 +18,63 @@ OpenFF's standard force fields use mostly very general SMIRKS, which sacrifices 
 For each tagged atom in a SMIRKS, `presto` extends the SMARTS pattern outward to include neighbouring atoms. `max_extend_distance` caps how far that extension goes:
 
 ```
-Tagged bond: A–B
+Tagged bond: A-B
+X = an atom one bond from A or B
+Y = an atom two bonds from A or B
 
-max_extend_distance = 0:   A     – B
-max_extend_distance = 1:   X–A   – B–Y      (one bond past each tagged atom)
-max_extend_distance = 2:   X–X–A – B–Y–Y    (two bonds past each tagged atom)
-max_extend_distance = -1:  ...fully specific (entire molecule)
+max_extend_distance = 0       max_extend_distance = 1       max_extend_distance = 2
+
+                                  X       X                     Y-X       X-Y
+                                   \     /                         \     /
+         A - B                      A - B                       Y-X-A - B-X-Y
+                                   /     \                         /     \
+                                  X       X                     Y-X       X-Y
+
+max_extend_distance = -1: the entire molecule
 ```
 
 With `-1` (the default), every atom in the molecule is encoded into every SMIRKS. With `2`, the SMIRKS looks two bonds out from the tagged atoms. With `1`, it looks one bond out.
 
 The smaller the number, the more SMIRKS collisions across molecules in a congeneric series — i.e. the more **parameter sharing** you get.
+
+### Proper torsions
+
+Proper torsions are an exception. Many torsions run through the same central bond, with different end atoms. When each torsion type grows from all four of its atoms, the torsions about one bond get different environments. In a new molecule, some of them can then match bespoke types while others about the same bond do not. The torsions about a bond are trained together, so this mix transfers badly.
+
+For a proper torsion i-j-k-l, the pattern therefore grows from the central atoms j and k only, one bond further than `max_extend_distance`:
+
+```
+Tagged torsion: i-j-k-l
+X = another neighbour of j or k (i and l are neighbours too)
+Y = an atom one bond past i, l or an X
+
+max_extend_distance = 0            max_extend_distance = 1
+
+                                            Y   Y
+                                            |   |
+          X   X                             X   X
+          |   |                             |   |
+      i - j - k - l                 Y - i - j - k - l - Y
+          |   |                             |   |
+          X   X                             X   X
+                                            |   |
+                                            Y   Y
+
+max_extend_distance = -1: the entire molecule
+```
+
+So every torsion about a bond has the same environment, and in a new molecule either all of them match bespoke types or none do. This reaches as far as the old scheme (`presto` 0.9.0 and earlier) did on its furthest side, so the pattern is never less specific than before. At `0`, the pattern is much more specific than the bare 4-atom pattern used before. It includes all neighbours of j and k, and fixes the exact number of hydrogens on j and k.
+
+## How atoms are described
+
+Hydrogens that are not tagged are merged into their heavy atom, because this makes SMARTS matching much faster. Each heavy atom in the pattern, tagged or not, is then described as follows:
+
+- It gets its element, exact degree (`X4` means exactly 4 neighbours, hydrogens included) and formal charge (`+0` for neutral atoms).
+- It gets a minimum hydrogen count: the number of its hydrogens in the pattern, tagged ones included. SMARTS writes this as the counts it excludes (`!H0&!H1` means at least 2 hydrogens).
+
+If all the neighbours of an atom are in the pattern, the degree and the minimum hydrogen count together fix its exact number of hydrogens. At the edge of a finite pattern, some neighbours are outside the pattern. There, the minimum counts only the hydrogens in the pattern, so the type says nothing about what the other neighbours are. Bond orders and aromaticity are kept in the bond types, though atom types do not include aromaticity.
+
+With `-1`, every atom is fully described. A whole-molecule type therefore only matches the molecule it was made for, and never part of a larger molecule. With a finite `max_extend_distance`, the degrees and hydrogen counts stop a type from matching other, non-equivalent atoms in the same environment. For example, the type for the terminal H-C-C-H torsions of butane does not also match the central ones.
 
 ## `include` vs `exclude` (mutually exclusive)
 

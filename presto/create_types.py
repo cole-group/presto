@@ -11,9 +11,14 @@ import openff.toolkit
 from loguru import logger
 from openff.units import Quantity, unit
 from rdkit import Chem
+from rdkit.Chem import rdqueries
 
 from .settings import TypeGenerationSettings
 from .utils.typing import NonLinearValenceType
+
+# Offset for the temporary atom map numbers used to trace heavy atoms through
+# _create_smarts. It must be larger than the number of mapped atoms.
+_TEMPORARY_MAP_OFFSET = 1000
 
 
 def _add_parameter_with_overwrite(
@@ -41,6 +46,7 @@ def _create_smarts(
     mol: openff.toolkit.Molecule,
     idxs: tuple[int, ...],
     max_extend_distance: int = -1,
+    extend_from: tuple[int, ...] | None = None,
 ) -> str:
     """Create a mapped SMARTS representation of a molecule.
 
@@ -49,15 +55,33 @@ def _create_smarts(
     the speed of SMARTS matching in RDKit for complex SMARTS patterns
     (thanks to Niels Maeder for suggesting this!).
 
+    MergeQueryHs writes a lower bound on the number of hydrogens from the merged
+    hydrogens only, but RDKit counts mapped hydrogens as well, so on its own the
+    pattern can match other symmetry classes or larger molecules. Each heavy atom's
+    lower bound is therefore raised to count the mapped hydrogens too, and each
+    heavy atom is given an exact degree. For an atom whose neighbours are all in the
+    pattern, the two together fix its exact number of hydrogens. At the edge of a
+    finite pattern, they say nothing about the identity of atoms outside it.
+    Every heavy atom also carries its formal charge, +0 included, or neutral atoms
+    would match charged ones. MergeQueryHs drops the charge of atoms whose
+    hydrogens it merges, so the charges are cleared before merging and then added
+    back to every heavy atom in the same way. The charge cannot be left to the
+    rest of the graph: a cation and an anion of the same element can have the same
+    bonds, such as a carbocation and a carbanion.
+
     Parameters
     ----------
     mol: openff.toolkit.Molecule
         The molecule to create SMARTS for.
     idxs: tuple[int, ...]
-        Indices of the atoms to map (and from which to extend).
+        Indices of the atoms to map (and, by default, from which to extend).
     max_extend_distance: int, default -1
-        Maximum number of bonds to extend from the mapped atoms.
+        Maximum number of bonds to extend from the starting atoms.
         If -1, include the entire molecule.
+    extend_from: tuple[int, ...] | None, default None
+        Indices of the atoms from which to extend. If None, extend from ``idxs``.
+        The mapped atoms are always included. Has no effect if
+        ``max_extend_distance`` is -1.
 
     Returns:
     -------
@@ -71,8 +95,9 @@ def _create_smarts(
         # Include all atoms
         atoms_to_include = set(range(mol_rdkit.GetNumAtoms()))
     else:
-        # Include atoms within max_extend_distance bonds from the mapped atoms
-        atoms_to_include = set(idxs)
+        # Include atoms within max_extend_distance bonds from the starting atoms,
+        # and always the mapped atoms
+        atoms_to_include = set(idxs if extend_from is None else extend_from)
         for _ in range(max_extend_distance):
             new_atoms = set()
             for atom_idx in atoms_to_include:
@@ -80,44 +105,103 @@ def _create_smarts(
                 for neighbor in atom.GetNeighbors():
                     new_atoms.add(neighbor.GetIdx())
             atoms_to_include.update(new_atoms)
+        atoms_to_include.update(idxs)
 
-    # Create a copy of the molecule with only the atoms to include
-    if max_extend_distance != -1 and atoms_to_include != set(
-        range(mol_rdkit.GetNumAtoms())
-    ):
-        # Create an editable molecule
-        edit_mol = Chem.RWMol(mol_rdkit)
-
-        # Remove atoms not in atoms_to_include (reverse order for indices)
-        atoms_to_remove = sorted(
-            [i for i in range(mol_rdkit.GetNumAtoms()) if i not in atoms_to_include],
-            reverse=True,
-        )
-        for atom_idx in atoms_to_remove:
-            edit_mol.RemoveAtom(atom_idx)
-
-        # Create mapping from old to new indices
-        old_to_new = {}
-        new_idx = 0
-        for old_idx in range(mol_rdkit.GetNumAtoms()):
-            if old_idx in atoms_to_include:
-                old_to_new[old_idx] = new_idx
-                new_idx += 1
-
-        mol_rdkit = edit_mol.GetMol()
-        idxs = tuple(old_to_new[idx] for idx in idxs)
-
-    # Set atom maps for the key atoms
+    # Map the key atoms, and give every other heavy atom a temporary map number so
+    # that it can be traced back to the original molecule after atoms are removed
+    # and the hydrogens are merged. Clear the formal charges, which MergeQueryHs
+    # keeps for some atoms but not others, so that they can all be added back below
+    edit_mol = Chem.RWMol(mol_rdkit)
+    for atom in edit_mol.GetAtoms():  # type: ignore[no-untyped-call]
+        atom.SetFormalCharge(0)
+        if atom.GetAtomicNum() != 1:
+            atom.SetAtomMapNum(_TEMPORARY_MAP_OFFSET + atom.GetIdx())
     for i, idx in enumerate(idxs):
-        atom = mol_rdkit.GetAtomWithIdx(idx)
-        atom.SetAtomMapNum(i + 1)
+        edit_mol.GetAtomWithIdx(idx).SetAtomMapNum(i + 1)
 
-    # Merge non-mapped hydrogens into their heavy atoms to
-    # speed up SMARTS matching
-    h_merged_mol_rdkit = Chem.MergeQueryHs(mol_rdkit, True)
-    smarts = Chem.MolToSmarts(h_merged_mol_rdkit)
+    # Remove atoms not in atoms_to_include (reverse order for indices)
+    for atom_idx in sorted(
+        set(range(mol_rdkit.GetNumAtoms())) - atoms_to_include, reverse=True
+    ):
+        edit_mol.RemoveAtom(atom_idx)
 
-    return smarts
+    # Merge non-mapped hydrogens into their heavy atoms to speed up SMARTS
+    # matching, then round-trip through SMARTS so that every atom is a query atom
+    # which can be expanded
+    query_mol = Chem.MolFromSmarts(Chem.MolToSmarts(Chem.MergeQueryHs(edit_mol, True)))
+
+    for atom in query_mol.GetAtoms():  # type: ignore[no-untyped-call]
+        map_num = atom.GetAtomMapNum()
+        if map_num == 0:  # an unmapped hydrogen that could not be merged
+            continue
+        if map_num >= _TEMPORARY_MAP_OFFSET:
+            original_atom = mol_rdkit.GetAtomWithIdx(map_num - _TEMPORARY_MAP_OFFSET)
+            atom.SetAtomMapNum(0)
+        else:
+            original_atom = mol_rdkit.GetAtomWithIdx(idxs[map_num - 1])
+
+        if original_atom.GetAtomicNum() == 1:
+            continue
+
+        # MergeQueryHs wrote !H0 ... !H(n-1) for the n merged hydrogens. Extend this
+        # lower bound to also count the mapped hydrogens in the pattern
+        hydrogens_in_pattern = [
+            n.GetIdx()
+            for n in original_atom.GetNeighbors()
+            if n.GetAtomicNum() == 1 and n.GetIdx() in atoms_to_include
+        ]
+        n_mapped = sum(idx in idxs for idx in hydrogens_in_pattern)
+        n_merged = len(hydrogens_in_pattern) - n_mapped
+        for count in range(n_merged, len(hydrogens_in_pattern)):
+            atom.ExpandQuery(rdqueries.HCountEqualsQueryAtom(count, negate=True))
+        atom.ExpandQuery(
+            rdqueries.TotalDegreeEqualsQueryAtom(original_atom.GetTotalDegree())
+        )
+        atom.ExpandQuery(
+            rdqueries.FormalChargeEqualsQueryAtom(original_atom.GetFormalCharge())
+        )
+
+    return Chem.MolToSmarts(query_mol)
+
+
+def _create_smarts_for_handler(
+    mol: openff.toolkit.Molecule,
+    atom_indices: tuple[int, ...],
+    handler_name: str,
+    max_extend_distance: int,
+) -> str:
+    """Create the bespoke SMARTS for one valence term at a user setting.
+
+    Parameters
+    ----------
+    mol : openff.toolkit.Molecule
+        The molecule that contains the term.
+    atom_indices : tuple[int, ...]
+        The indices of the atoms in the term, in the order of the SMIRKS tags.
+    handler_name : str
+        The name of the parameter handler, for example ``"ProperTorsions"``.
+    max_extend_distance : int
+        The ``max_extend_distance`` setting for this handler. -1 means the whole
+        molecule.
+
+    Returns:
+    -------
+    str
+        The SMARTS pattern for the term.
+    """
+    if handler_name != "ProperTorsions":
+        return _create_smarts(mol, atom_indices, max_extend_distance)
+
+    # Extend from the central bond, one bond further than the distance, so that
+    # every torsion about a bond shares one environment. Otherwise torsions about
+    # the same bond with different end atoms can be typed inconsistently in new
+    # molecules.
+    return _create_smarts(
+        mol,
+        atom_indices,
+        max_extend_distance + 1 if max_extend_distance != -1 else -1,
+        extend_from=atom_indices[1:3],
+    )
 
 
 def _remove_redundant_smarts(
@@ -287,9 +371,8 @@ def add_types_to_forcefield(
                 if settings.include and original_smirks not in settings.include:
                     continue
 
-                # Create bespoke SMARTS pattern
-                bespoke_smarts = _create_smarts(
-                    mol, atom_indices, settings.max_extend_distance
+                bespoke_smarts = _create_smarts_for_handler(
+                    mol, atom_indices, handler_name, settings.max_extend_distance
                 )
 
                 if bespoke_smarts not in smarts_to_param:
