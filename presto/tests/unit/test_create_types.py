@@ -429,9 +429,8 @@ class TestExactAtomQueries:
         """Each symmetry class of torsions gets its own type.
 
         With H counts that ignored the tagged hydrogens, butane at n = 1 had 4 types
-        for its 5 classes,
-        because the type for the terminal H-C-C-H torsions also matched the central
-        ones.
+        for its 5 classes, because the type for the terminal H-C-C-H torsions also
+        matched the central ones.
         """
         mol = openff.toolkit.Molecule.from_smiles(smiles)
         ff = ForceField("openff_unconstrained-2.3.0.offxml")
