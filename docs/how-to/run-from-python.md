@@ -5,14 +5,13 @@ The CLI is an easy way to run `presto` for one-off fits, but the Python API give
 ## Build a `WorkflowSettings` object
 
 ```python
-from presto.settings import ParamSettings, WorkflowSettings
+from presto.settings import MoleculeInputSettings, ParamSettings, WorkflowSettings
 from presto.workflow import get_bespoke_force_field
 
 if __name__ == "__main__":
     settings = WorkflowSettings(
         param_settings=ParamSettings(
-            molecule_input_type="smiles",
-            molecules="CCO",
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO"),
         ),
         device_type="cuda",
     )

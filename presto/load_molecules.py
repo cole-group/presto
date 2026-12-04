@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
-from openff.toolkit import Molecule
+from openff.toolkit import Molecule, RDKitToolkitWrapper, ToolkitRegistry
 from openff.units import Quantity
 from rdkit import Chem
 
@@ -13,6 +13,13 @@ from .utils.typing import PathLike
 MoleculeInputType = Literal["smiles", "sdf"]
 
 MoleculeLoader = Callable[[str], list[Molecule]]
+
+RDKIT_REGISTRY = ToolkitRegistry(toolkit_precedence=[RDKitToolkitWrapper])
+"""Toolkit registry for every call that perceives stereo or writes SMILES.
+
+Using RDKit whatever else is installed keeps stereo perception, canonical SMILES and
+conformer generation consistent between SMILES and SDF inputs. Charge assignment is
+deliberately left on OpenFF's global registry."""
 
 PROBLEMATIC_FUNCTIONAL_GROUP_WARNINGS: dict[str, str] = {
     "[#15]": (
@@ -43,7 +50,9 @@ def _molecule_identity(molecule: Chem.Mol) -> str:
 def load_smiles_molecules(input_value: str) -> list[Molecule]:
     """Load a single OpenFF Molecule from a SMILES string."""
     try:
-        molecule = Molecule.from_smiles(input_value, allow_undefined_stereo=True)
+        molecule = Molecule.from_smiles(
+            input_value, allow_undefined_stereo=True, toolkit_registry=RDKIT_REGISTRY
+        )
     except Exception as exc:
         raise ValueError(f"Invalid SMILES string: {input_value}") from exc
 
@@ -178,8 +187,7 @@ def load_conformers_for_molecule(
 
 def _molecule_description(molecule: Molecule, index: int) -> str:
     """Describe a molecule for user-facing error messages."""
-    # Implicit hydrogens keep this close to what the user wrote in their input.
-    smiles = molecule.to_smiles(explicit_hydrogens=False)
+    smiles = molecule_smiles(molecule)
     name = molecule.name
     if name:
         return f"molecule {index} ({name}, {smiles})"
@@ -200,3 +208,94 @@ def find_problematic_functional_groups(
         if descriptions:
             matches[smarts] = descriptions
     return matches
+
+
+def molecule_smiles(molecule: Molecule) -> str:
+    """Return a molecule's canonical isomeric SMILES for user-facing messages."""
+    smiles: str = molecule.to_smiles(
+        explicit_hydrogens=False, toolkit_registry=RDKIT_REGISTRY
+    )
+    return smiles
+    return molecule.to_smiles(explicit_hydrogens=False, toolkit_registry=RDKIT_REGISTRY)
+
+
+def molecule_graph_key(molecule: Molecule) -> str:
+    """Return a key shared by all molecules with the same graph, ignoring stereo.
+
+    Molecules which are isomorphic apart from stereo always give the same key, so
+    molecules can be grouped by key before the slower, stereo-aware isomorphism check.
+    """
+    key: str = molecule.to_smiles(isomeric=False, toolkit_registry=RDKIT_REGISTRY)
+    return key
+
+
+class MoleculeIndex:
+    """Find molecules in a fixed list by exact identity, stereo included.
+
+    Undefined stereo counts as its own state: a molecule without defined stereo only
+    matches a molecule without defined stereo.
+    """
+
+    def __init__(self, molecules: Sequence[Molecule]) -> None:
+        """Index ``molecules`` by graph, ignoring stereo."""
+        self.molecules = list(molecules)
+        self._buckets: dict[str, list[int]] = {}
+        for index, molecule in enumerate(self.molecules):
+            self._buckets.setdefault(molecule_graph_key(molecule), []).append(index)
+
+    def candidates(self, molecule: Molecule) -> list[int]:
+        """Return the indices of molecules with the same graph, ignoring stereo."""
+        return self._buckets.get(molecule_graph_key(molecule), [])
+
+    def find(self, molecule: Molecule) -> list[int]:
+        """Return the indices of molecules identical to ``molecule``, stereo included."""
+        return [
+            index
+            for index in self.candidates(molecule)
+            if Molecule.are_isomorphic(molecule, self.molecules[index])[0]
+        ]
+
+    def match(self, molecule: Molecule) -> int:
+        """Return the index of the one molecule identical to ``molecule``.
+
+        Raises:
+        ------
+        ValueError
+            If no molecule, or more than one, matches. The message says whether only
+            the stereo differs.
+        """
+        matches = self.find(molecule)
+        if len(matches) == 1:
+            return matches[0]
+        smiles = molecule_smiles(molecule)
+        if matches:
+            matched = ", ".join(
+                f"{index} ({molecule_smiles(self.molecules[index])})"
+                for index in matches
+            )
+            raise ValueError(f"{smiles} matches more than one molecule: {matched}")
+        candidates = self.candidates(molecule)
+        if not candidates:
+            raise ValueError(f"{smiles} matches no molecule.")
+        candidate_lines = "\n".join(
+            f"  - {index}: {molecule_smiles(self.molecules[index])}"
+            for index in candidates
+        )
+        raise ValueError(
+            f"The stereochemistry of {smiles} differs from that of the molecule(s) "
+            f"with the same graph:\n{candidate_lines}\n"
+            "Molecules must match exactly, including stereochemistry (undefined "
+            "stereochemistry only matches undefined stereochemistry). Sampling uses "
+            "the stereochemistry of the molecule(s) listed above."
+        )
+
+
+def find_duplicate_molecules(molecules: Sequence[Molecule]) -> list[tuple[int, int]]:
+    """Return the pairs ``(i, j)``, ``i < j``, of identical molecules, stereo included."""
+    index = MoleculeIndex(molecules)
+    return [
+        (i, j)
+        for j, molecule in enumerate(index.molecules)
+        for i in index.find(molecule)
+        if i < j
+    ]

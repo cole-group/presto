@@ -78,12 +78,16 @@ def _run_workflow(settings):
     def fake_sample_ligands(**kwargs):
         """Name each molecule's dataset after where it would be saved."""
         sample_calls.append(kwargs)
+        indices = kwargs["mol_indices"]
         raw = [
             f"{path.parent.parent.name}/{path.parent.name}/mol{i}"
-            for i, path in enumerate(kwargs["dataset_output_paths"])
+            for i, path in zip(indices, kwargs["dataset_output_paths"], strict=True)
         ]
         process = kwargs["process_dataset"]
-        return [d if process is None else process(i, d) for i, d in enumerate(raw)]
+        return [
+            d if process is None else process(i, d)
+            for i, d in zip(indices, raw, strict=True)
+        ]
 
     filtered = []
 
@@ -127,12 +131,14 @@ def _run_workflow(settings):
 
 def _two_molecule_settings(tmp_path, train_protocols, test_protocols, **kwargs):
     """Settings for ethanol and propane, which ``_run_workflow`` calls mol0 and mol1."""
-    from presto.settings import ParamSettings, WorkflowSettings
+    from presto.settings import MoleculeInputSettings, ParamSettings, WorkflowSettings
 
     return WorkflowSettings(
         output_dir=tmp_path,
         device_type="cpu",
-        param_settings=ParamSettings(molecules=["CCO", "CCC"]),
+        param_settings=ParamSettings(
+            molecule_input=MoleculeInputSettings(molecules=["CCO", "CCC"])
+        ),
         training_sampling_settings=train_protocols,
         testing_sampling_settings=test_protocols,
         **kwargs,
@@ -355,13 +361,15 @@ def test_conformer_weights_applied_after_memory(tmp_path, memory):
 
 def test_bad_conformer_weights_fn_fails_before_any_output(tmp_path):
     """A conformer weights function that cannot be imported fails before output is written."""
-    from presto.settings import ParamSettings, WorkflowSettings
+    from presto.settings import MoleculeInputSettings, ParamSettings, WorkflowSettings
 
     output_dir = tmp_path / "out"
     settings = WorkflowSettings(
         output_dir=output_dir,
         device_type="cpu",
-        param_settings=ParamSettings(molecules=["CCO"]),
+        param_settings=ParamSettings(
+            molecule_input=MoleculeInputSettings(molecules=["CCO"])
+        ),
         training_sampling_settings=[
             MMMDSamplingSettings(conformer_weights_fn="not_a_real_module:weights")
         ],
@@ -375,3 +383,84 @@ def test_bad_conformer_weights_fn_fails_before_any_output(tmp_path):
 
     parameterise.assert_not_called()
     assert not output_dir.exists() or not any(output_dir.iterdir())
+
+
+@pytest.mark.parametrize("memory", [True, False], ids=["memory", "no-memory"])
+def test_datasets_with_some_of_the_molecules(tmp_path, memory):
+    """Datasets with their own molecules sample, filter and score only those.
+
+    Each molecule keeps its workflow index in file names and topologies, and memory
+    pairs each molecule's data with its own data from the previous iteration.
+    """
+    from presto.settings import MoleculeInputSettings
+
+    # Training dataset 0 has propane only (mol1); test dataset 1 has ethanol only
+    settings = _two_molecule_settings(
+        tmp_path,
+        train_protocols=[
+            MMMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="CCC")),
+            MMMDSamplingSettings(),
+        ],
+        test_protocols=[
+            MLMDSamplingSettings(),
+            MLMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="OCC")),
+        ],
+        n_iterations=2,
+        memory=memory,
+    )
+
+    run = _run_workflow(settings)
+
+    assert [call["mol_indices"] for call in run.sample_calls] == [
+        [0, 1],
+        [0],
+        [1],
+        [0, 1],
+        [1],
+        [0, 1],
+    ]
+    assert [call["mols"] for call in run.sample_calls[:3]] == [
+        ["mol0", "mol1"],
+        ["mol0"],
+        ["mol1"],
+    ]
+    assert [p.name for p in run.sample_calls[2]["dataset_output_paths"]] == [
+        "energy_and_force_data_mol1"
+    ]
+    assert run.filtered[:3] == [
+        ("training_iteration_1/train_dataset_0/mol1", "top1"),
+        ("training_iteration_1/train_dataset_1/mol0", "top0"),
+        ("training_iteration_1/train_dataset_1/mol1", "top1"),
+    ]
+
+    first, second = run.training_calls
+    assert first["datasets"] == [
+        ["training_iteration_1/train_dataset_0/mol1"],
+        [f"training_iteration_1/train_dataset_1/mol{m}" for m in (0, 1)],
+    ]
+    assert second["datasets"][0] == [
+        "[training_iteration_1/train_dataset_0/mol1 + "
+        "training_iteration_2/train_dataset_0/mol1]"
+        if memory
+        else "training_iteration_2/train_dataset_0/mol1"
+    ]
+    for kwargs in (first, second):
+        assert kwargs["molecule_indices"] == [[1], [0, 1]]
+        assert kwargs["molecule_indices_test"] == [[0, 1], [0]]
+        assert kwargs["datasets_test"] == [
+            [f"test_data/test_dataset_0/mol{m}" for m in (0, 1)],
+            ["test_data/test_dataset_1/mol0"],
+        ]
+        assert kwargs["topologies"] == ["top0", "top1"]
+
+    # Scatter only for the molecules in each test dataset, with their own topology
+    initial_scatter = [
+        (Path(call.args[4]).relative_to(tmp_path).as_posix(), call.args[2])
+        for call in run.scatter_calls[:3]
+    ]
+    assert initial_scatter == [
+        ("initial_statistics/test_dataset_0/energies_and_forces_mol0.hdf5", "top0"),
+        ("initial_statistics/test_dataset_0/energies_and_forces_mol1.hdf5", "top1"),
+        ("initial_statistics/test_dataset_1/energies_and_forces_mol0.hdf5", "top0"),
+    ]
+    assert len(run.scatter_calls) == 9

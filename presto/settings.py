@@ -33,11 +33,14 @@ from .find_torsions import (
 from .load_molecules import (
     MOLECULE_LOADERS,
     PROBLEMATIC_FUNCTIONAL_GROUP_WARNINGS,
+    MoleculeIndex,
     MoleculeInputType,
+    find_duplicate_molecules,
     find_problematic_functional_groups,
     load_conformers_for_molecule,
+    molecule_smiles,
 )
-from .outputs import OutputType, WorkflowPathManager
+from .outputs import DatasetSplit, OutputType, WorkflowPathManager
 from .utils.dicts import deep_update
 from .utils.typing import (
     AllowedAttributeType,
@@ -200,6 +203,72 @@ def _validate_starting_conformers_path(value: Path | None) -> Path | None:
     return value
 
 
+class MoleculeInputSettings(_DefaultSettings):
+    """A list of molecules and how to read them."""
+
+    input_type: MoleculeInputType = Field(
+        "smiles",
+        description="How to read each entry of `molecules`: 'smiles' for a SMILES "
+        "string, or 'sdf' for the path to an SDF file of one or more molecules.",
+    )
+
+    molecules: list[str] = Field(
+        ...,
+        description="The molecule input(s), read according to `input_type`. Each "
+        "molecule may appear only once, including stereochemistry.",
+    )
+
+    @field_validator("molecules", mode="before")
+    @classmethod
+    def normalize_input(cls, value: Any) -> list[str]:
+        """Normalize molecule input to a unique, non-empty list of strings."""
+        if isinstance(value, (str, Path)):
+            normalized = [str(value)]
+        elif isinstance(value, list):
+            normalized = [str(v) for v in value]
+        else:
+            raise ValueError(
+                "input must be a string/path or a list of string/path values"
+            )
+
+        if not normalized:
+            raise ValueError("input list cannot be empty")
+
+        if len(normalized) != len(set(normalized)):
+            duplicates = [item for item in normalized if normalized.count(item) > 1]
+            unique_duplicates = sorted(set(duplicates))
+            raise ValueError(f"Duplicate inputs found: {unique_duplicates}")
+
+        return normalized
+
+    def load(self) -> list[Molecule]:
+        """Load the molecules, in input order (an SDF file adds its molecules in order)."""
+        loader = MOLECULE_LOADERS[self.input_type]
+        return [
+            molecule
+            for input_value in self.molecules
+            for molecule in loader(input_value)
+        ]
+
+    @model_validator(mode="after")
+    def _check_molecules(self) -> Self:
+        """Check the molecules load, and that no molecule is given twice."""
+        # Loading again on every validation is cheap, and avoids stale caches when
+        # `molecules` is mutated in place (which does not trigger re-validation).
+        molecules = self.load()
+        duplicates = find_duplicate_molecules(molecules)
+        if duplicates:
+            pairs = ", ".join(
+                f"{molecule_smiles(molecules[i])} (molecules {i} and {j})"
+                for i, j in duplicates
+            )
+            raise InvalidSettingsError(
+                f"The same molecule is given more than once: {pairs}. Each molecule "
+                "may appear only once, including stereochemistry."
+            )
+        return self
+
+
 class _DatasetSettingsBase(_DefaultSettings, ABC):
     """Settings shared by every protocol that produces a training or testing dataset."""
 
@@ -221,11 +290,22 @@ class _DatasetSettingsBase(_DefaultSettings, ABC):
         "according to `molecule_weights`.",
     )
 
+    molecule_input: MoleculeInputSettings | None = Field(
+        None,
+        description="The molecules in this dataset, overriding "
+        "`param_settings.molecule_input` for this dataset only. Each molecule must "
+        "exactly match a molecule in `param_settings.molecule_input`, stereochemistry "
+        "included, and is sampled as given there. Together, the training datasets "
+        "must include every molecule with a positive weight; a testing dataset may "
+        "include any of them. None (the default) includes every molecule.",
+    )
+
     molecule_weights: list[float] | None = Field(
         None,
         description="Relative weight of each molecule in this dataset's loss, one per "
-        "molecule in the order they are loaded from `param_settings.molecules`. The "
-        "weights are normalised by their sum, and a molecule with weight 0 is left out "
+        "loaded molecule in this dataset, in load order (from `molecule_input`, or "
+        "`param_settings.molecule_input` if that is None). The weights are "
+        "normalised by their sum, and a molecule with weight 0 is left out "
         "of the loss (it is still sampled). This, not its number of conformers, sets "
         "a molecule's influence. None (the default) weights all molecules equally.",
     )
@@ -749,8 +829,10 @@ class PreComputedDatasetSettings(_DatasetSettingsBase):
     dataset_paths: list[Path] = Field(
         ...,
         description="Path(s) to pre-computed dataset(s) saved with dataset.save_to_disk(). "
-        "For single-molecule fits, provide a single Path. "
-        "For multi-molecule fits, provide a list of Paths (one per molecule in order).",
+        "For single-molecule datasets, provide a single Path. "
+        "For multi-molecule datasets, provide a list of Paths, one per loaded molecule "
+        "in this dataset, in load order (from `molecule_input`, or "
+        "`param_settings.molecule_input` if that is None).",
     )
 
     @field_validator("dataset_paths", mode="before")
@@ -1035,14 +1117,10 @@ class MSMSettings(_DefaultSettings):
 class ParamSettings(_DefaultSettings):
     """Settings controlling the initial parameterisation."""
 
-    molecule_input_type: MoleculeInputType = Field(
-        "smiles",
-        description="Input type for molecule loading.",
-    )
-
-    molecules: list[str] = Field(
+    molecule_input: MoleculeInputSettings = Field(
         ...,
-        description="Molecule input(s). Meaning depends on molecule_input_type.",
+        description="The molecules to fit. Every molecule is sampled in every "
+        "dataset unless that dataset sets its own `molecule_input`.",
     )
 
     initial_force_field: str = Field(
@@ -1097,47 +1175,10 @@ class ParamSettings(_DefaultSettings):
         )
     )
 
-    @field_validator("molecules", mode="before")
-    @classmethod
-    def normalize_input(cls, value: Any) -> list[str]:
-        """Normalize molecule input to a unique, non-empty list of strings."""
-        if isinstance(value, (str, Path)):
-            normalized = [str(value)]
-        elif isinstance(value, list):
-            normalized = [str(v) for v in value]
-        else:
-            raise ValueError(
-                "input must be a string/path or a list of string/path values"
-            )
-
-        if not normalized:
-            raise ValueError("input list cannot be empty")
-
-        if len(normalized) != len(set(normalized)):
-            duplicates = [item for item in normalized if normalized.count(item) > 1]
-            unique_duplicates = sorted(set(duplicates))
-            raise ValueError(f"Duplicate inputs found: {unique_duplicates}")
-
-        return normalized
-
-    def _load_molecules(self) -> list[Molecule]:
-        """Load and validate molecules from input on every instantiation/update."""
-        if self.molecule_input_type not in MOLECULE_LOADERS:
-            raise ValueError(f"Unsupported input_type: {self.molecule_input_type}")
-        loader = MOLECULE_LOADERS[self.molecule_input_type]
-        return [
-            molecule
-            for input_value in self.molecules
-            for molecule in loader(input_value)
-        ]
-
     @model_validator(mode="after")
-    def _check_molecule_loading(self) -> Self:
-        """Check that molecules can be loaded."""
-        # It's a waste reloading every time, but this is pretty cheap,
-        # and avoids issues with appending to `molecules` not-causing re-validation
-        # if caching. Setting `molecules` to a tuple messes with the CLI.
-        molecules = self._load_molecules()
+    def _check_problematic_functional_groups(self) -> Self:
+        """Warn about molecules with functional groups known to cause problems."""
+        molecules = self.molecule_input.load()
 
         for smarts, descriptions in find_problematic_functional_groups(
             molecules
@@ -1156,7 +1197,92 @@ class ParamSettings(_DefaultSettings):
     @property
     def openff_molecules(self) -> list[Molecule]:
         """Return the loaded OpenFF Molecule objects."""
-        return self._load_molecules()
+        return self.molecule_input.load()
+
+
+_SPLIT_FIELD_NAMES = {
+    DatasetSplit.TRAIN: "training_sampling_settings",
+    DatasetSplit.TEST: "testing_sampling_settings",
+}
+
+
+def _resolve_dataset_molecule_indices(
+    param_mols: list[Molecule], protocols: list[SamplingSettings], name: str
+) -> list[list[int]]:
+    """Return, for each protocol, the indices of its molecules in ``param_mols``.
+
+    A protocol without its own `molecule_input` includes every param molecule.
+    """
+    param_index: MoleculeIndex | None = None
+    indices_by_protocol = []
+    for k, protocol in enumerate(protocols):
+        if protocol.molecule_input is None:
+            indices_by_protocol.append(list(range(len(param_mols))))
+            continue
+        if param_index is None:
+            param_index = MoleculeIndex(param_mols)
+        indices = []
+        for molecule in protocol.molecule_input.load():
+            try:
+                indices.append(param_index.match(molecule))
+            except ValueError as exc:
+                raise InvalidSettingsError(
+                    f"{name}[{k}].molecule_input includes a molecule which is not in "
+                    f"param_settings.molecule_input: {exc}"
+                ) from exc
+        # Exact matching and the duplicate check in MoleculeInputSettings should make
+        # this impossible. A repeated index would sample a molecule twice and
+        # overwrite its outputs.
+        assert len(indices) == len(set(indices)), indices
+        indices_by_protocol.append(indices)
+    return indices_by_protocol
+
+
+def _check_starting_conformers(
+    name: str, path: Path, molecules: list[Molecule]
+) -> None:
+    """Fail fast if a starting-conformers SDF lacks one of the molecules it is used for.
+
+    This runs before the (slow) parameterisation stage, so a mismatch between the
+    supplied conformers and the molecules surfaces immediately rather than mid-run.
+    """
+    for molecule in molecules:
+        try:
+            load_conformers_for_molecule(molecule, path)
+        except ValueError as exc:
+            raise InvalidSettingsError(
+                f"{name}.starting_conformers ({path}) is invalid: {exc}"
+            ) from exc
+
+
+def _check_training_coverage(
+    param_mols: list[Molecule],
+    protocols: list[SamplingSettings],
+    indices_by_protocol: list[list[int]],
+) -> None:
+    """Check every param molecule has a positive weight in some training dataset."""
+    included: set[int] = set()
+    positive: set[int] = set()
+    for protocol, indices in zip(protocols, indices_by_protocol, strict=True):
+        weights = protocol.molecule_weights or [1.0] * len(indices)
+        for index, weight in zip(indices, weights, strict=True):
+            included.add(index)
+            if weight > 0:
+                positive.add(index)
+
+    uncovered = [i for i in range(len(param_mols)) if i not in positive]
+    if not uncovered:
+        return
+    lines = "\n".join(
+        f"  - {i}: {molecule_smiles(param_mols[i])}"
+        + (" (included, but only with weight 0)" if i in included else "")
+        for i in uncovered
+    )
+    raise InvalidSettingsError(
+        "Every molecule in param_settings.molecule_input must be included, with a "
+        "positive weight, in at least one training dataset, but these are not:\n"
+        f"{lines}"
+    )
 
 
 class WorkflowSettings(_DefaultSettings):
@@ -1320,84 +1446,86 @@ class WorkflowSettings(_DefaultSettings):
 
         return self
 
-    @model_validator(mode="after")
-    def validate_starting_conformers_match_molecules(self) -> Self:
-        """Fail fast if a configured starting-conformers SDF lacks a molecule being fitted.
+    def _protocols_by_split(self) -> dict[DatasetSplit, list[SamplingSettings]]:
+        return {
+            DatasetSplit.TRAIN: self.training_sampling_settings,
+            DatasetSplit.TEST: self.testing_sampling_settings,
+        }
 
-        This runs before the (slow) parameterisation stage so a mismatch between the
-        supplied conformers and the fitted molecules surfaces immediately rather than
-        mid-run.
+    def dataset_molecule_indices(self, split: DatasetSplit) -> list[list[int]]:
+        """Return, for each dataset of a split, the indices of its molecules.
+
+        The indices refer to the molecules of `param_settings`, in the order the
+        dataset loads them.
         """
-        msm_settings = self.param_settings.msm_settings
-        stages: list[tuple[str, Path | None]] = [
-            *(
-                (f"{name}[{k}]", getattr(protocol, "starting_conformers", None))
-                for name, protocols in (
-                    ("training_sampling_settings", self.training_sampling_settings),
-                    ("testing_sampling_settings", self.testing_sampling_settings),
-                )
-                for k, protocol in enumerate(protocols)
-            ),
-            (
-                "param_settings.msm_settings",
-                None if msm_settings is None else msm_settings.starting_conformers,
-            ),
-        ]
-
-        configured = [(name, path) for name, path in stages if path is not None]
-        if not configured:
-            return self
-
-        molecules = self.param_settings.openff_molecules
-        for name, path in configured:
-            for molecule in molecules:
-                try:
-                    load_conformers_for_molecule(molecule, path)
-                except ValueError as exc:
-                    raise InvalidSettingsError(
-                        f"{name}.starting_conformers ({path}) is invalid: {exc}"
-                    ) from exc
-
-        return self
+        return _resolve_dataset_molecule_indices(
+            self.param_settings.openff_molecules,
+            self._protocols_by_split()[split],
+            _SPLIT_FIELD_NAMES[split],
+        )
 
     @model_validator(mode="after")
-    def validate_pre_computed_dataset_counts(self) -> Self:
-        """Fail before any sampling if a pre-computed protocol has the wrong number of datasets."""
-        n_mols = len(self.param_settings.openff_molecules)
-        for name, protocols in (
-            ("training_sampling_settings", self.training_sampling_settings),
-            ("testing_sampling_settings", self.testing_sampling_settings),
-        ):
-            for k, protocol in enumerate(protocols):
-                if (
-                    isinstance(protocol, PreComputedDatasetSettings)
-                    and len(protocol.dataset_paths) != n_mols
-                ):
-                    raise InvalidSettingsError(
-                        f"{name}[{k}] has {len(protocol.dataset_paths)} dataset paths, "
-                        f"but there are {n_mols} molecules. Provide one dataset path "
-                        "per molecule."
-                    )
-        return self
+    def validate_dataset_molecules(self) -> Self:
+        """Fail before any sampling if a dataset's molecules are inconsistent.
 
-    @model_validator(mode="after")
-    def validate_molecule_weight_counts(self) -> Self:
-        """Fail before any sampling if a protocol has the wrong number of molecule weights."""
-        n_mols = len(self.param_settings.openff_molecules)
-        for name, protocols in (
-            ("training_sampling_settings", self.training_sampling_settings),
-            ("testing_sampling_settings", self.testing_sampling_settings),
-        ):
-            for k, protocol in enumerate(protocols):
+        Checks that each dataset's molecules are param molecules, that the training
+        datasets together include every param molecule with a positive weight, that
+        molecule weights and pre-computed dataset paths have one entry per molecule,
+        and that starting-conformer SDFs hold every molecule they are used for.
+        """
+        param_mols = self.param_settings.openff_molecules
+        indices_by_split = {
+            split: _resolve_dataset_molecule_indices(
+                param_mols, protocols, _SPLIT_FIELD_NAMES[split]
+            )
+            for split, protocols in self._protocols_by_split().items()
+        }
+
+        for split, protocols in self._protocols_by_split().items():
+            name = _SPLIT_FIELD_NAMES[split]
+            for k, (protocol, indices) in enumerate(
+                zip(protocols, indices_by_split[split], strict=True)
+            ):
+                n_mols = len(indices)
                 if (
                     protocol.molecule_weights is not None
                     and len(protocol.molecule_weights) != n_mols
                 ):
                     raise InvalidSettingsError(
                         f"{name}[{k}] has {len(protocol.molecule_weights)} molecule "
-                        f"weights, but there are {n_mols} molecules. Provide one "
-                        "weight per molecule."
+                        f"weights, but {n_mols} molecules. Provide one weight per "
+                        "molecule in the dataset."
                     )
+                if (
+                    isinstance(protocol, PreComputedDatasetSettings)
+                    and len(protocol.dataset_paths) != n_mols
+                ):
+                    raise InvalidSettingsError(
+                        f"{name}[{k}] has {len(protocol.dataset_paths)} dataset paths, "
+                        f"but {n_mols} molecules. Provide one dataset path per "
+                        "molecule in the dataset."
+                    )
+                starting_conformers = getattr(protocol, "starting_conformers", None)
+                if starting_conformers is not None:
+                    _check_starting_conformers(
+                        f"{name}[{k}]",
+                        starting_conformers,
+                        [param_mols[i] for i in indices],
+                    )
+
+        msm_settings = self.param_settings.msm_settings
+        if msm_settings is not None and msm_settings.starting_conformers is not None:
+            _check_starting_conformers(
+                "param_settings.msm_settings",
+                msm_settings.starting_conformers,
+                param_mols,
+            )
+
+        _check_training_coverage(
+            param_mols,
+            self.training_sampling_settings,
+            indices_by_split[DatasetSplit.TRAIN],
+        )
         return self
 
     @model_validator(mode="after")

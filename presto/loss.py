@@ -355,6 +355,26 @@ def _molecule_weights_for_dataset(
     return molecule_weights[dataset_idx]
 
 
+def _topologies_for_dataset(
+    topologies: list[smee.TensorTopology],
+    molecule_indices: list[list[int]] | None,
+    n_datasets: int,
+    dataset_idx: int,
+) -> list[smee.TensorTopology]:
+    """Return the topologies of one dataset's molecules, in the dataset's order.
+
+    None for ``molecule_indices`` means every dataset holds every molecule.
+    """
+    if molecule_indices is None:
+        return topologies
+    if len(molecule_indices) != n_datasets:
+        raise ValueError(
+            f"Got {len(molecule_indices)} lists of molecule indices for "
+            f"{n_datasets} datasets"
+        )
+    return [topologies[i] for i in molecule_indices[dataset_idx]]
+
+
 _LINEAR_ANGLE_POTENTIAL_TYPE: ValenceType = "LinearAngles"
 _MIN_INITIAL_ANGLE_K = 1.0
 """Floor on the initial angle force constant (kcal/mol/rad**2) that normalises the
@@ -497,6 +517,7 @@ def compute_overall_loss_and_grad(
     compute_grad: bool = True,
     molecule_weights: list[list[float] | None] | None = None,
     angle_equilibrium_restraint: AngleEquilibriumRestraint | None = None,
+    molecule_indices: list[list[int]] | None = None,
 ) -> tuple[LossRecord, list[DatasetLoss], torch.Tensor | None]:
     """Compute the weighted loss over several datasets, plus regularisation.
 
@@ -521,6 +542,9 @@ def compute_overall_loss_and_grad(
             molecules of every dataset equally.
         angle_equilibrium_restraint: The restraint on the angle equilibrium values,
             added to the regularisation loss, or None (the default) for none.
+        molecule_indices: For each dataset, the index in ``topologies`` of each of
+            its molecules. None (the default) means every dataset holds every
+            molecule, in the order of ``topologies``.
 
     Returns:
         Tuple of (combined LossRecord, DatasetLoss for each dataset, gradient or None)
@@ -540,7 +564,12 @@ def compute_overall_loss_and_grad(
             datasets_list,
             trainable,
             trainable_parameters,
-            topologies,
+            _topologies_for_dataset(
+                topologies,
+                molecule_indices,
+                len(per_molecule_datasets_by_dataset),
+                k,
+            ),
             device,
             compute_grad=compute_grad,
             molecule_weights=_molecule_weights_for_dataset(
@@ -664,6 +693,7 @@ def compute_overall_loss_hessian(
     device: torch.device,
     molecule_weights: list[list[float] | None] | None = None,
     angle_equilibrium_restraint: AngleEquilibriumRestraint | None = None,
+    molecule_indices: list[list[int]] | None = None,
 ) -> torch.Tensor:
     """Compute the Hessian of the loss from `compute_overall_loss_and_grad`.
 
@@ -685,6 +715,9 @@ def compute_overall_loss_hessian(
             molecules of every dataset equally.
         angle_equilibrium_restraint: The restraint on the angle equilibrium values,
             added to the regularisation loss, or None (the default) for none.
+        molecule_indices: For each dataset, the index in ``topologies`` of each of
+            its molecules. None (the default) means every dataset holds every
+            molecule, in the order of ``topologies``.
 
     Returns:
         The Hessian with ``shape=(n_parameters, n_parameters)``.
@@ -704,8 +737,11 @@ def compute_overall_loss_hessian(
             ),
             len(datasets_list),
         )
+        dataset_topologies = _topologies_for_dataset(
+            topologies, molecule_indices, len(per_molecule_datasets_by_dataset), k
+        )
         for dataset, topology, molecule_weight in zip(
-            datasets_list, topologies, normalised_molecule_weights, strict=True
+            datasets_list, dataset_topologies, normalised_molecule_weights, strict=True
         ):
             if molecule_weight == 0.0:
                 continue
@@ -758,6 +794,7 @@ def get_loss_closure_fn(
     regularisation_target: typing.Literal["initial", "zero"],
     molecule_weights: list[list[float] | None] | None = None,
     angle_equilibrium_restraint: AngleEquilibriumRestraint | None = None,
+    molecule_indices: list[list[int]] | None = None,
 ) -> descent.optim.ClosureFn:
     """Return a closure function for use with Levenberg-Marquardt optimizer.
 
@@ -779,6 +816,9 @@ def get_loss_closure_fn(
             molecules of every dataset equally.
         angle_equilibrium_restraint: The restraint on the angle equilibrium values,
             added to the regularisation loss, or None (the default) for none.
+        molecule_indices: For each dataset, the index in ``topologies`` of each of
+            its molecules. None (the default) means every dataset holds every
+            molecule, in the order of ``topologies``.
 
     Returns:
         A closure function that takes a tensor and returns the loss, gradient
@@ -805,6 +845,7 @@ def get_loss_closure_fn(
                 x.device,
                 molecule_weights=molecule_weights,
                 angle_equilibrium_restraint=angle_equilibrium_restraint,
+                molecule_indices=molecule_indices,
             )
 
         # Compute loss and gradient
@@ -820,6 +861,7 @@ def get_loss_closure_fn(
             compute_grad=compute_gradient,
             molecule_weights=molecule_weights,
             angle_equilibrium_restraint=angle_equilibrium_restraint,
+            molecule_indices=molecule_indices,
         )
 
         total_loss = (

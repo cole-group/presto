@@ -117,6 +117,8 @@ def report(
     molecule_weights: list[list[float] | None] | None = None,
     molecule_weights_test: list[list[float] | None] | None = None,
     angle_equilibrium_restraint: AngleEquilibriumRestraint | None = None,
+    molecule_indices: list[list[int]] | None = None,
+    molecule_indices_test: list[list[int]] | None = None,
 ) -> None:
     """Report training progress for Levenberg-Marquardt optimizer.
 
@@ -149,6 +151,9 @@ def report(
             None, for all datasets or one, weights the molecules equally.
         angle_equilibrium_restraint: The restraint on the angle equilibrium values,
             added to the regularisation loss, or None for none.
+        molecule_indices: For each training dataset, the index in ``topologies`` of
+            each of its molecules. None means every dataset holds every molecule.
+        molecule_indices_test: As ``molecule_indices``, for each test dataset.
     """
     with torch.enable_grad():  # type: ignore[no-untyped-call]
         # Compute training loss using the same function as train_adam
@@ -164,6 +169,7 @@ def report(
             compute_grad=False,
             molecule_weights=molecule_weights,
             angle_equilibrium_restraint=angle_equilibrium_restraint,
+            molecule_indices=molecule_indices,
         )
 
         # Compute test loss using the same function as train_adam
@@ -179,6 +185,7 @@ def report(
             compute_grad=False,
             molecule_weights=molecule_weights_test,
             angle_equilibrium_restraint=angle_equilibrium_restraint,
+            molecule_indices=molecule_indices_test,
         )
 
         with open_writer(experiment_dir) as writer:

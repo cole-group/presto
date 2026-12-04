@@ -559,3 +559,40 @@ def test_a_real_pool_samples_every_ligand_in_a_worker(tmp_path, monkeypatch):
     assert len(worker_pids) <= 2
     assert [dataset["device"][0] for dataset in result] == ["cpu"] * len(mols)
     assert all(path.exists() for path in dataset_output_paths)
+
+
+@pytest.mark.parametrize("n_processes", [1, 2])
+def test_molecule_indices_name_workers_callbacks_and_failures(
+    tmp_path, monkeypatch, n_processes
+):
+    """A subset of the workflow's molecules keeps each molecule's workflow index."""
+    inputs = _generated_inputs(tmp_path)
+    inputs["n_processes"] = n_processes
+    inputs["mol_indices"] = [4, 2]
+    inputs["process_dataset"] = lambda mol_idx, dataset: dataset.add_column(
+        "processed", [mol_idx]
+    )
+    worker = MagicMock(side_effect=_successful_worker)
+    monkeypatch.setattr(sampling_coordinator, "_sample_worker", worker)
+    if n_processes > 1:
+        _use_inline_pool(monkeypatch)
+
+    result = sample_ligands(**inputs)
+
+    # Returned in the order of ``mols``, labelled with each molecule's workflow index
+    assert [call.args[1] for call in worker.call_args_list] == [4, 2]
+    assert [dataset["molecule"][0] for dataset in result] == [4, 2]
+    assert [dataset["processed"][0] for dataset in result] == [4, 2]
+
+    worker = MagicMock(side_effect=[_successful_worker(None, 4), RuntimeError("bad")])
+    monkeypatch.setattr(sampling_coordinator, "_sample_worker", worker)
+    inputs["dataset_output_paths"] = [tmp_path / "a", tmp_path / "b"]
+    with pytest.raises(RuntimeError, match="molecule 2: bad"):
+        sample_ligands(**inputs)
+
+
+def test_molecule_indices_must_match_the_molecules(tmp_path):
+    """There must be one molecule index per molecule."""
+    inputs = _generated_inputs(tmp_path)
+    with pytest.raises(ValueError, match="1 molecule indices for 2 molecules"):
+        sample_ligands(**inputs, mol_indices=[0])

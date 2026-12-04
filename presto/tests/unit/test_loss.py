@@ -1885,6 +1885,126 @@ class TestConformerWeightsInLoss:
         assert torch.allclose(mixed_gradient, explicit_gradient)
 
 
+class TestMoleculeIndices:
+    """Datasets holding only some of the molecules."""
+
+    @staticmethod
+    def _loss(setup, per_molecule_datasets_by_dataset, **kwargs):
+        trainable, params, initial, topologies, *_ = setup
+        record, dataset_losses, gradient = compute_overall_loss_and_grad(
+            per_molecule_datasets_by_dataset,
+            [1.0] * len(per_molecule_datasets_by_dataset),
+            trainable,
+            params.clone().requires_grad_(True),
+            initial,
+            topologies,
+            "initial",
+            torch.device("cpu"),
+            **kwargs,
+        )
+        return record, dataset_losses, gradient
+
+    def test_none_is_every_molecule(self, two_molecule_setup):
+        """No molecule indices is the same as every molecule in every dataset."""
+        all_datasets = two_molecule_setup.datasets[:2]
+        default, _, default_gradient = self._loss(two_molecule_setup, all_datasets)
+        explicit, _, explicit_gradient = self._loss(
+            two_molecule_setup, all_datasets, molecule_indices=[[0, 1], [0, 1]]
+        )
+        assert torch.equal(default.energy, explicit.energy)
+        assert torch.equal(default_gradient, explicit_gradient)
+
+    def test_subset_matches_zero_weight_for_absent_molecule(self, two_molecule_setup):
+        """A dataset of molecule 1 alone is scored with molecule 1's topology."""
+        all_datasets = two_molecule_setup.datasets
+        # Dataset 0 has both molecules, dataset 1 only propylamine (molecule 1)
+        subset, subset_losses, subset_gradient = self._loss(
+            two_molecule_setup,
+            [all_datasets[0], [all_datasets[1][1]]],
+            molecule_indices=[[0, 1], [1]],
+        )
+        zeroed, zeroed_losses, zeroed_gradient = self._loss(
+            two_molecule_setup,
+            all_datasets[:2],
+            molecule_weights=[None, [0.0, 1.0]],
+        )
+        for field in ("energy", "forces", "regularisation"):
+            assert torch.allclose(getattr(subset, field), getattr(zeroed, field))
+        assert torch.allclose(subset_losses[1].energy, zeroed_losses[1].energy)
+        assert torch.allclose(subset_gradient, zeroed_gradient)
+
+    def test_order_follows_the_indices(self, two_molecule_setup):
+        """A dataset may list its molecules in any order."""
+        datasets_0 = two_molecule_setup.datasets[0]
+        forward, _, forward_gradient = self._loss(
+            two_molecule_setup, [datasets_0], molecule_weights=[[3.0, 1.0]]
+        )
+        reverse, _, reverse_gradient = self._loss(
+            two_molecule_setup,
+            [datasets_0[::-1]],
+            molecule_weights=[[1.0, 3.0]],
+            molecule_indices=[[1, 0]],
+        )
+        assert torch.allclose(forward.energy, reverse.energy)
+        assert torch.allclose(forward_gradient, reverse_gradient)
+
+    def test_wrong_number_of_index_lists_raises(self, two_molecule_setup):
+        """There must be one list of molecule indices per dataset."""
+        with pytest.raises(ValueError, match="2 lists of molecule indices for 1"):
+            self._loss(
+                two_molecule_setup,
+                two_molecule_setup.datasets[:1],
+                molecule_indices=[[0, 1], [0, 1]],
+            )
+
+    def test_hessian_and_closure_use_the_indices(self, two_molecule_setup):
+        """The Hessian and the LM closure use the molecule indices too."""
+        from presto.loss import compute_overall_loss_hessian, get_loss_closure_fn
+
+        trainable, params, initial, topologies, all_datasets, *_ = two_molecule_setup
+        subset_args = ([[all_datasets[0][1]]], [1.0], trainable)
+        zeroed_args = (all_datasets[:1], [1.0], trainable)
+
+        subset = compute_overall_loss_hessian(
+            *subset_args,
+            params,
+            initial,
+            topologies,
+            "initial",
+            torch.device("cpu"),
+            molecule_indices=[[1]],
+        )
+        zeroed = compute_overall_loss_hessian(
+            *zeroed_args,
+            params,
+            initial,
+            topologies,
+            "initial",
+            torch.device("cpu"),
+            molecule_weights=[[0.0, 1.0]],
+        )
+        tolerance = {"rtol": 1e-5, "atol": 1e-6 * zeroed.abs().max().item()}
+        torch.testing.assert_close(subset, zeroed, **tolerance)
+
+        closure = get_loss_closure_fn(
+            *subset_args,
+            params,
+            initial,
+            topologies,
+            "initial",
+            molecule_indices=[[1]],
+        )
+        x = params.clone().requires_grad_(True)
+        loss, _, hessian = closure(x, compute_gradient=True, compute_hessian=True)
+        record, _, _ = self._loss(
+            two_molecule_setup, [[all_datasets[0][1]]], molecule_indices=[[1]]
+        )
+        assert torch.allclose(
+            loss, record.energy + record.forces + record.regularisation
+        )
+        assert torch.equal(hessian, subset)
+
+
 class TestRegularisationNormalisation:
     """Tests for the regularisation loss, a mean of the weighted squared deviations."""
 

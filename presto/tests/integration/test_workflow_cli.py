@@ -81,6 +81,7 @@ def test_workflow_multiple_datasets(tmp_path) -> None:
         MLMDSamplingSettings,
         MMMDMetadynamicsSamplingSettings,
         MMMDSamplingSettings,
+        MoleculeInputSettings,
         ParamSettings,
         TrainingSettings,
     )
@@ -95,7 +96,9 @@ def test_workflow_multiple_datasets(tmp_path) -> None:
         device_type="cpu",
         n_iterations=2,
         memory=True,
-        param_settings=ParamSettings(molecules="CCCO"),
+        param_settings=ParamSettings(
+            molecule_input=MoleculeInputSettings(molecules="CCCO")
+        ),
         training_settings=TrainingSettings(n_epochs=10),
         training_sampling_settings=[
             MMMDSamplingSettings(**short),

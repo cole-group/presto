@@ -31,10 +31,11 @@ presto write-default-yaml congeneric_fit.yaml
 
 ```yaml
 param_settings:
-    molecule_input_type: smiles
-    molecules:
-        - CCC(CC)C(=O)Nc2cc(NC(=O)c1c(Cl)cccc1Cl)ccn2
-        - CCC(=O)Nc1cc(NC(=O)c2c(Cl)cccc2Cl)ccn1
+    molecule_input:
+        input_type: smiles
+        molecules:
+            - CCC(CC)C(=O)Nc2cc(NC(=O)c1c(Cl)cccc1Cl)ccn2
+            - CCC(=O)Nc1cc(NC(=O)c2c(Cl)cccc2Cl)ccn1
     ...
     type_generation_settings:
         Bonds:
@@ -67,4 +68,8 @@ presto train-from-yaml congeneric_fit.yaml
 
 ## SDF inputs
 
-The same applies when you provide multiple unique molecules in a single SDF file. Set `molecule_input_type: sdf` and list `.sdf` paths in `molecules` — see **[Use SDF inputs](use-sdf-inputs.md)**.
+The same applies when you provide multiple unique molecules in a single SDF file. Set `molecule_input.input_type: sdf` and list `.sdf` paths in `molecule_input.molecules`. See **[Use SDF inputs](use-sdf-inputs.md)**.
+
+## Sample different molecules in different datasets
+
+By default every training and testing dataset samples every molecule. To sample only some of them in a dataset, for example to spend an expensive protocol on one ligand, see **[Use different molecules in different datasets](use-different-molecules-per-dataset.md)**.

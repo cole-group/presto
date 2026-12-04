@@ -20,6 +20,7 @@ from presto.find_torsions import (
     DEFAULT_TORSIONS_TO_EXCLUDE_SMARTS,
     DEFAULT_TORSIONS_TO_INCLUDE_SMARTS,
 )
+from presto.outputs import DatasetSplit
 from presto.settings import (
     _DEFAULT_INPUT_PLACEHOLDER,
     _RUNTIME_OBJECT_PLACEHOLDER,
@@ -30,6 +31,7 @@ from presto.settings import (
     MMMDMetadynamicsTorsionMinimisationSamplingSettings,
     MMMDSamplingSettings,
     MMMDTorsionRestrainedTorsionMinimisationSamplingSettings,
+    MoleculeInputSettings,
     MSMSettings,
     OutlierFilterSettings,
     ParamSettings,
@@ -746,28 +748,38 @@ class TestParamSettings:
 
     def test_valid_smiles_input(self):
         """Test that valid SMILES input is accepted and converted to list."""
-        settings = ParamSettings(molecule_input_type="smiles", molecules="CCO")
-        assert settings.molecules == ["CCO"]
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO")
+        )
+        assert settings.molecule_input.molecules == ["CCO"]
         assert len(settings.openff_molecules) == 1
         assert settings.openff_molecules[0].n_atoms == 9
 
     def test_invalid_smiles_raises_error(self):
         """Test that invalid SMILES raise error."""
         with pytest.raises(ValidationError, match="Invalid SMILES"):
-            ParamSettings(molecule_input_type="smiles", molecules="invalid_smiles_123")
+            ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="invalid_smiles_123"
+                )
+            )
 
     def test_placeholder_input_raises_error(self):
         """Test that placeholder input raises error for smiles mode."""
         with pytest.raises(ValidationError, match="Invalid SMILES"):
             ParamSettings(
-                molecule_input_type="smiles", molecules=_DEFAULT_INPUT_PLACEHOLDER
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules=_DEFAULT_INPUT_PLACEHOLDER
+                )
             )
 
     def test_phosphorus_warning_is_actionable_and_non_fatal(self):
         """Phosphorus warns about both minimisation-enabled code paths."""
         with pytest.warns(UserWarning) as caught:
             settings = ParamSettings(
-                molecule_input_type="smiles", molecules="COP(=O)(O)O"
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="COP(=O)(O)O"
+                )
             )
 
         assert settings.openff_molecules
@@ -781,8 +793,9 @@ class TestParamSettings:
         """A warning for one SMARTS lists all matching input molecules."""
         with pytest.warns(UserWarning) as caught:
             ParamSettings(
-                molecule_input_type="smiles",
-                molecules=["COP(=O)(O)O", "CP(=O)(O)O"],
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules=["COP(=O)(O)O", "CP(=O)(O)O"]
+                ),
             )
 
         assert len(caught) == 1
@@ -794,7 +807,9 @@ class TestParamSettings:
         """A molecule can independently trigger phosphorus and sulfonamide advice."""
         with pytest.warns(UserWarning) as caught:
             ParamSettings(
-                molecule_input_type="smiles", molecules="OP(=O)(O)CS(=O)(=O)N"
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="OP(=O)(O)CS(=O)(=O)N"
+                )
             )
 
         assert len(caught) == 2
@@ -810,7 +825,11 @@ class TestParamSettings:
             writer.write(molecule)
 
         with pytest.warns(UserWarning, match="phosphorus-ligand"):
-            settings = ParamSettings(molecule_input_type="sdf", molecules=str(sdf))
+            settings = ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="sdf", molecules=str(sdf)
+                )
+            )
 
         assert settings.openff_molecules[0].name == "phosphorus-ligand"
 
@@ -819,9 +838,11 @@ class TestParamSettings:
         sdf = tmp_path / "ethanol.sdf"
         Molecule.from_smiles("CCO").to_file(str(sdf), "SDF")
 
-        settings = ParamSettings(molecule_input_type="sdf", molecules=str(sdf))
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="sdf", molecules=str(sdf))
+        )
 
-        assert settings.molecules == [str(sdf)]
+        assert settings.molecule_input.molecules == [str(sdf)]
         assert len(settings.openff_molecules) == 1
         assert settings.openff_molecules[0].n_atoms == 9
 
@@ -829,7 +850,11 @@ class TestParamSettings:
         """Test that missing SDF file raises error."""
         missing_path = tmp_path / "missing.sdf"
         with pytest.raises(ValidationError, match="SDF file does not exist"):
-            ParamSettings(molecule_input_type="sdf", molecules=str(missing_path))
+            ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="sdf", molecules=str(missing_path)
+                )
+            )
 
     def test_multi_molecule_sdf_accepts_unique_molecules(self, tmp_path):
         """Test that SDF with multiple distinct molecules is accepted."""
@@ -838,7 +863,9 @@ class TestParamSettings:
             writer.write(Chem.MolFromSmiles("CC"))
             writer.write(Chem.MolFromSmiles("CCC"))
 
-        settings = ParamSettings(molecule_input_type="sdf", molecules=str(sdf))
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="sdf", molecules=str(sdf))
+        )
 
         assert len(settings.openff_molecules) == 2
         assert (
@@ -847,11 +874,15 @@ class TestParamSettings:
 
     def test_append_to_molecules_changes_openff_molecules(self, tmp_path):
         """Test that appending to molecules updates openff_molecules."""
-        settings = ParamSettings(molecule_input_type="smiles", molecules=["CC", "CCC"])
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(
+                input_type="smiles", molecules=["CC", "CCC"]
+            )
+        )
         assert len(settings.openff_molecules) == 2
 
         # Append another molecule
-        settings.molecules.append("CCCO")
+        settings.molecule_input.molecules.append("CCCO")
 
         assert len(settings.openff_molecules) == 3  # Now should have 4 molecules
 
@@ -863,31 +894,49 @@ class TestParamSettings:
             writer.write(Chem.MolFromSmiles("CC"))
 
         with pytest.raises(ValidationError, match="duplicate molecule entries"):
-            ParamSettings(molecule_input_type="sdf", molecules=str(sdf))
+            ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="sdf", molecules=str(sdf)
+                )
+            )
 
     def test_unsupported_input_type_raises_error(self):
         """Test that unsupported input_type is rejected."""
         with pytest.raises(ValidationError):
-            ParamSettings(molecule_input_type="unsupported", molecules="CCO")
+            ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="unsupported", molecules="CCO"
+                )
+            )
 
     def test_empty_input_list_raises_error(self):
         """Test that empty input list raises error."""
         with pytest.raises(ValidationError, match="input list cannot be empty"):
-            ParamSettings(molecule_input_type="smiles", molecules=[])
+            ParamSettings(
+                molecule_input=MoleculeInputSettings(input_type="smiles", molecules=[])
+            )
 
     def test_duplicate_inputs_raise_error(self):
         """Test that duplicate inputs are rejected."""
         with pytest.raises(ValidationError, match="Duplicate inputs found"):
-            ParamSettings(molecule_input_type="smiles", molecules=["CC", "CC"])
+            ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules=["CC", "CC"]
+                )
+            )
 
     def test_default_initial_force_field(self):
         """Test default initial force field."""
-        settings = ParamSettings(molecule_input_type="smiles", molecules="CCO")
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO")
+        )
         assert settings.initial_force_field == "openff_unconstrained-2.3.0.offxml"
 
     def test_default_type_generation_settings(self):
         """Test that default type generation settings are set."""
-        settings = ParamSettings(molecule_input_type="smiles", molecules="CCO")
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO")
+        )
         assert "ProperTorsions" in settings.type_generation_settings
         assert len(settings.type_generation_settings["ProperTorsions"].exclude) == 3
         assert (
@@ -897,12 +946,16 @@ class TestParamSettings:
 
     def test_linearise_harmonics(self):
         """Test linear harmonics setting."""
-        settings = ParamSettings(molecule_input_type="smiles", molecules="CCO")
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO")
+        )
         assert settings.linearise_harmonics is True
 
     def test_expand_torsions_default(self):
         """Test that expand torsions is True by default."""
-        settings = ParamSettings(molecule_input_type="smiles", molecules="CCO")
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO")
+        )
         assert settings.expand_torsions is True
         assert settings.expand_torsions_max_periodicity == 4
 
@@ -913,8 +966,7 @@ class TestParamSettings:
     def test_expand_torsions_max_periodicity_bounds(self, max_periodicity, valid):
         """Test that maximum torsion periodicities from 1 to 6 are accepted."""
         kwargs = {
-            "molecule_input_type": "smiles",
-            "molecules": "CCO",
+            "molecule_input": {"input_type": "smiles", "molecules": "CCO"},
             "expand_torsions_max_periodicity": max_periodicity,
         }
         if valid:
@@ -928,8 +980,10 @@ class TestParamSettings:
     @hypothesis_settings(max_examples=5)
     def test_valid_simple_smiles(self, smiles):
         """Test that simple valid SMILES are accepted and converted to list."""
-        settings = ParamSettings(molecule_input_type="smiles", molecules=smiles)
-        assert settings.molecules == [smiles]
+        settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules=smiles)
+        )
+        assert settings.molecule_input.molecules == [smiles]
 
 
 class TestWorkflowSettings:
@@ -939,7 +993,11 @@ class TestWorkflowSettings:
     def valid_workflow_settings(self):
         """Test that default values are set correctly."""
         return WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cpu",
         )
 
@@ -955,14 +1013,22 @@ class TestWorkflowSettings:
         # Should accept same major.minor version
         settings = WorkflowSettings(
             version=__version__,
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
         )
         assert settings.version == __version__
 
     def test_device_type_cpu(self):
         """Test that CPU device type is accepted."""
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cpu",
         )
         assert settings.device_type == "cpu"
@@ -971,7 +1037,11 @@ class TestWorkflowSettings:
     def test_device_type_cuda(self):
         """Test that CUDA device type is accepted when available."""
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cuda",
         )
         assert settings.device_type == "cuda"
@@ -983,7 +1053,9 @@ class TestWorkflowSettings:
         with pytest.raises(ValueError, match="CUDA is not available"):
             WorkflowSettings(
                 param_settings=ParamSettings(
-                    molecule_input_type="smiles", molecules="CCO"
+                    molecule_input=MoleculeInputSettings(
+                        input_type="smiles", molecules="CCO"
+                    )
                 ),
                 device_type="cuda",
             )
@@ -991,7 +1063,8 @@ class TestWorkflowSettings:
     def test_angle_restraint_requires_linearised_harmonics(self):
         """A positive angle restraint weight without linearised harmonics is rejected."""
         param_settings = ParamSettings(
-            molecule_input_type="smiles", molecules="CCO", linearise_harmonics=False
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO"),
+            linearise_harmonics=False,
         )
         # Only train torsions, which are valid with and without linearised harmonics
         parameter_configs = {
@@ -1036,14 +1109,18 @@ class TestWorkflowSettings:
         assert loaded.n_iterations == valid_workflow_settings.n_iterations
         assert loaded.memory == valid_workflow_settings.memory
         assert (
-            loaded.param_settings.molecules
-            == valid_workflow_settings.param_settings.molecules
+            loaded.param_settings.molecule_input.molecules
+            == valid_workflow_settings.param_settings.molecule_input.molecules
         )
 
     def test_workflow_yaml_with_runtime_object_requires_override(self, tmp_path):
         """Test workflow YAML with runtime placeholders requires overwrite before load."""
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cpu",
             training_sampling_settings=MLMDSamplingSettings(
                 mlp_settings=MLPSettings(
@@ -1072,21 +1149,33 @@ class TestWorkflowSettings:
         """Test that discriminated union works for sampling settings."""
         # MM MD
         settings_mm = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             training_sampling_settings=MMMDSamplingSettings(),
         )
         assert settings_mm.training_sampling_settings[0].sampling_protocol == "mm_md"
 
         # ML MD
         settings_ml = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             training_sampling_settings=MLMDSamplingSettings(),
         )
         assert settings_ml.training_sampling_settings[0].sampling_protocol == "ml_md"
 
         # Metadynamics
         settings_metad = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             training_sampling_settings=MMMDMetadynamicsSamplingSettings(),
         )
         assert (
@@ -1096,7 +1185,11 @@ class TestWorkflowSettings:
 
         # Metadynamics with torsion minimisation
         settings_metad_torsion = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             training_sampling_settings=MMMDMetadynamicsTorsionMinimisationSamplingSettings(),
         )
         assert (
@@ -1109,7 +1202,9 @@ class TestWorkflowSettings:
         with pytest.raises(ValidationError):
             WorkflowSettings(
                 param_settings=ParamSettings(
-                    molecule_input_type="smiles", molecules="CCO"
+                    molecule_input=MoleculeInputSettings(
+                        input_type="smiles", molecules="CCO"
+                    )
                 ),
                 invalid_field="should_fail",
             )
@@ -1122,7 +1217,11 @@ class TestWorkflowSettings:
     def test_workflow_configuration_property(self, n_iterations, memory):
         """Test that workflow configuration can be set."""
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             n_iterations=n_iterations,
             memory=memory,
         )
@@ -1134,7 +1233,9 @@ class TestWorkflowSettings:
         with pytest.raises(ValidationError, match="n_iterations"):
             WorkflowSettings(
                 param_settings=ParamSettings(
-                    molecule_input_type="smiles", molecules="CCO"
+                    molecule_input=MoleculeInputSettings(
+                        input_type="smiles", molecules="CCO"
+                    )
                 ),
                 n_iterations=0,
             )
@@ -1154,7 +1255,11 @@ class TestWorkflowSettings:
     def test_outlier_filter_settings_can_be_set(self):
         """Test that outlier_filter_settings can be configured."""
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cpu",
             outlier_filter_settings=OutlierFilterSettings(
                 energy_outlier_threshold=5.0,  # kcal/mol/atom
@@ -1168,7 +1273,11 @@ class TestWorkflowSettings:
     def test_outlier_filter_settings_yaml_round_trip(self, tmp_path):
         """Test that outlier_filter_settings survives YAML round-trip."""
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cpu",
             outlier_filter_settings=OutlierFilterSettings(
                 energy_outlier_threshold=7.5,  # kcal/mol/atom
@@ -1192,7 +1301,11 @@ class TestMultipleDatasets:
     @staticmethod
     def _settings(**kwargs):
         return WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cpu",
             **kwargs,
         )
@@ -1502,7 +1615,11 @@ class TestStartingConformersField:
         _write_single_conformer_sdf("CCO", sdf)
 
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             device_type="cpu",
             training_sampling_settings=MMMDSamplingSettings(starting_conformers=sdf),
         )
@@ -1516,7 +1633,9 @@ class TestStartingConformersField:
         with pytest.raises(ValidationError, match="starting_conformers"):
             WorkflowSettings(
                 param_settings=ParamSettings(
-                    molecule_input_type="smiles", molecules="c1ccccc1"
+                    molecule_input=MoleculeInputSettings(
+                        input_type="smiles", molecules="c1ccccc1"
+                    )
                 ),
                 device_type="cpu",
                 training_sampling_settings=MMMDSamplingSettings(
@@ -1532,9 +1651,258 @@ class TestStartingConformersField:
         with pytest.raises(ValidationError, match=r"msm_settings\.starting_conformers"):
             WorkflowSettings(
                 param_settings=ParamSettings(
-                    molecule_input_type="smiles",
-                    molecules="c1ccccc1",
+                    molecule_input=MoleculeInputSettings(
+                        input_type="smiles", molecules="c1ccccc1"
+                    ),
                     msm_settings=MSMSettings(starting_conformers=sdf),
                 ),
                 device_type="cpu",
             )
+
+
+def _molecule_input(
+    *molecules: str, input_type: str = "smiles"
+) -> MoleculeInputSettings:
+    return MoleculeInputSettings(input_type=input_type, molecules=list(molecules))
+
+
+class TestMoleculeInputSettings:
+    """Tests for the shared molecule input model."""
+
+    def test_single_string_becomes_list(self):
+        """A single input becomes a one-item list, read as SMILES by default."""
+        assert _molecule_input("CCO").molecules == ["CCO"]
+        assert MoleculeInputSettings(molecules="CCO").input_type == "smiles"
+
+    def test_molecules_required(self):
+        """The molecules must be given."""
+        with pytest.raises(ValidationError, match="molecules"):
+            MoleculeInputSettings()
+
+    def test_same_molecule_different_spelling_rejected(self):
+        """Two spellings of one molecule are rejected."""
+        with pytest.raises(ValidationError, match="more than once"):
+            _molecule_input("CCO", "OCC")
+
+    def test_stereoisomers_allowed_together(self):
+        """Stereoisomers, and undefined stereo, may be listed together."""
+        molecule_input = _molecule_input(
+            "C[C@H](O)CC",
+            "C[C@@H](O)CC",
+            "CC(O)CC",
+            "C[C@H](O)C(N)CC",
+            "C[C@@H](O)C(N)CC",
+        )
+        assert len(molecule_input.load()) == 5
+
+    def test_invalid_smiles_rejected(self):
+        """An invalid SMILES fails when the settings are made."""
+        with pytest.raises(ValidationError, match="Invalid SMILES"):
+            _molecule_input("not_a_smiles")
+
+    def test_old_flat_param_keys_rejected(self):
+        """The old flat `molecules` key is no longer accepted."""
+        with pytest.raises(ValidationError, match="molecule_input"):
+            ParamSettings(molecules=["CCO"])
+
+
+class TestDatasetMolecules:
+    """Tests for datasets which include only some of the param molecules."""
+
+    @staticmethod
+    def _settings(*param_molecules: str, **kwargs):
+        return WorkflowSettings(
+            param_settings=ParamSettings(
+                molecule_input=_molecule_input(*param_molecules)
+            ),
+            device_type="cpu",
+            **kwargs,
+        )
+
+    def test_default_includes_every_molecule(self):
+        """A dataset without its own molecules includes every molecule."""
+        settings = self._settings("CCO", "CCN", "CCC")
+        assert settings.dataset_molecule_indices(DatasetSplit.TRAIN) == [[0, 1, 2]]
+        assert settings.dataset_molecule_indices(DatasetSplit.TEST) == [[0, 1, 2]]
+
+    def test_training_subsets_covering_every_molecule(self):
+        """Training subsets which together cover every molecule are accepted."""
+        settings = self._settings(
+            "CCO",
+            "CCN",
+            "CCC",
+            training_sampling_settings=[
+                MMMDSamplingSettings(molecule_input=_molecule_input("CCC", "OCC")),
+                MLMDSamplingSettings(molecule_input=_molecule_input("NCC")),
+            ],
+            testing_sampling_settings=MLMDSamplingSettings(
+                molecule_input=_molecule_input("CCN")
+            ),
+        )
+        assert settings.dataset_molecule_indices(DatasetSplit.TRAIN) == [[2, 0], [1]]
+        assert settings.dataset_molecule_indices(DatasetSplit.TEST) == [[1]]
+
+    def test_missing_training_molecule_rejected(self):
+        """A molecule in no training dataset is rejected and named."""
+        with pytest.raises(ValidationError, match=r"(?s)training dataset.*1: CCN"):
+            self._settings(
+                "CCO",
+                "CCN",
+                training_sampling_settings=MMMDSamplingSettings(
+                    molecule_input=_molecule_input("CCO")
+                ),
+            )
+
+    def test_training_molecule_with_only_zero_weight_rejected(self):
+        """A molecule only given weight 0 in training is not covered."""
+        with pytest.raises(ValidationError, match="only with weight 0"):
+            self._settings(
+                "CCO",
+                "CCN",
+                training_sampling_settings=MMMDSamplingSettings(
+                    molecule_weights=[1, 0]
+                ),
+            )
+
+    def test_zero_weight_allowed_when_covered_elsewhere(self):
+        """Weight 0 is fine if another training dataset covers the molecule."""
+        settings = self._settings(
+            "CCO",
+            "CCN",
+            training_sampling_settings=[
+                MMMDSamplingSettings(molecule_weights=[1.0, 0.0]),
+                MMMDSamplingSettings(molecule_input=_molecule_input("CCN")),
+            ],
+        )
+        assert settings.dataset_molecule_indices(DatasetSplit.TRAIN) == [[0, 1], [1]]
+
+    def test_molecule_not_in_params_rejected(self):
+        """A dataset molecule must be one of the param molecules."""
+        with pytest.raises(
+            ValidationError, match=r"testing_sampling_settings\[0\].*matches no"
+        ):
+            self._settings(
+                "CCO",
+                testing_sampling_settings=MLMDSamplingSettings(
+                    molecule_input=_molecule_input("CCN")
+                ),
+            )
+
+    def test_stereo_mismatch_rejected(self):
+        """A dataset molecule must have the param molecule's stereo."""
+        with pytest.raises(ValidationError, match="stereochemistry"):
+            self._settings(
+                "CC(O)CC",
+                testing_sampling_settings=MLMDSamplingSettings(
+                    molecule_input=_molecule_input("C[C@H](O)CC")
+                ),
+            )
+
+    def test_smiles_param_matches_sdf_dataset_of_the_same_stereoisomer(self, tmp_path):
+        """A dataset SDF matches the param SMILES of the same stereoisomer."""
+        sdf = tmp_path / "molecule.sdf"
+        _write_single_conformer_sdf("C[C@H](O)CC", sdf)
+        settings = self._settings(
+            "C[C@@H](O)CC",
+            "C[C@H](O)CC",
+            testing_sampling_settings=MLMDSamplingSettings(
+                molecule_input=_molecule_input(str(sdf), input_type="sdf")
+            ),
+        )
+        assert settings.dataset_molecule_indices(DatasetSplit.TEST) == [[1]]
+
+    def test_counts_checked_against_the_dataset(self, tmp_path):
+        """Molecule weights and pre-computed paths have one entry per dataset molecule."""
+        subset = _molecule_input("CCN")
+        settings = self._settings(
+            "CCO",
+            "CCN",
+            testing_sampling_settings=[
+                MLMDSamplingSettings(molecule_input=subset, molecule_weights=[2.0]),
+                PreComputedDatasetSettings(
+                    molecule_input=subset, dataset_paths=[tmp_path / "a"]
+                ),
+            ],
+        )
+        assert settings.dataset_molecule_indices(DatasetSplit.TEST) == [[1], [1]]
+        with pytest.raises(ValidationError, match="2 molecule weights, but 1"):
+            self._settings(
+                "CCO",
+                "CCN",
+                testing_sampling_settings=MLMDSamplingSettings(
+                    molecule_input=subset, molecule_weights=[1.0, 1.0]
+                ),
+            )
+        with pytest.raises(ValidationError, match="2 dataset paths, but 1"):
+            self._settings(
+                "CCO",
+                "CCN",
+                testing_sampling_settings=PreComputedDatasetSettings(
+                    molecule_input=subset,
+                    dataset_paths=[tmp_path / "a", tmp_path / "b"],
+                ),
+            )
+
+    def test_counts_use_every_molecule_of_a_multi_molecule_sdf(self, tmp_path):
+        """Each molecule of a multi-molecule SDF counts towards the weights."""
+        sdf = tmp_path / "molecules.sdf"
+        with Chem.SDWriter(str(sdf)) as writer:
+            for smiles in ("CCO", "CCN"):
+                writer.write(Chem.AddHs(Chem.MolFromSmiles(smiles)))
+        settings = self._settings(
+            "CCO",
+            "CCN",
+            "CCC",
+            testing_sampling_settings=MLMDSamplingSettings(
+                molecule_input=_molecule_input(str(sdf), input_type="sdf"),
+                molecule_weights=[1.0, 2.0],
+            ),
+        )
+        assert settings.dataset_molecule_indices(DatasetSplit.TEST) == [[0, 1]]
+
+    def test_starting_conformers_only_need_the_dataset_molecules(self, tmp_path):
+        """Starting conformers only need the molecules of their dataset."""
+        sdf = tmp_path / "confs.sdf"
+        _write_single_conformer_sdf("CCO", sdf)
+        settings = self._settings(
+            "CCO",
+            "CCN",
+            testing_sampling_settings=MLMDSamplingSettings(
+                molecule_input=_molecule_input("CCO"), starting_conformers=sdf
+            ),
+        )
+        assert settings.testing_sampling_settings[0].starting_conformers == sdf
+        with pytest.raises(ValidationError, match="starting_conformers"):
+            self._settings(
+                "CCO",
+                "CCN",
+                testing_sampling_settings=MLMDSamplingSettings(starting_conformers=sdf),
+            )
+
+    @pytest.mark.parametrize("override", [False, True])
+    def test_yaml_round_trip(self, tmp_path, override):
+        """Settings with and without dataset molecules survive a YAML round trip."""
+        kwargs = (
+            {
+                "testing_sampling_settings": MLMDSamplingSettings(
+                    molecule_input=_molecule_input("CCN")
+                )
+            }
+            if override
+            else {}
+        )
+        settings = self._settings("CCO", "CCN", **kwargs)
+        path = tmp_path / "settings.yaml"
+        settings.to_yaml(path)
+        loaded = WorkflowSettings.from_yaml(path)
+        assert (
+            loaded.param_settings.molecule_input
+            == settings.param_settings.molecule_input
+        )
+        assert (
+            loaded.testing_sampling_settings[0].molecule_input
+            == settings.testing_sampling_settings[0].molecule_input
+        )
+        assert loaded.dataset_molecule_indices(
+            DatasetSplit.TEST
+        ) == settings.dataset_molecule_indices(DatasetSplit.TEST)

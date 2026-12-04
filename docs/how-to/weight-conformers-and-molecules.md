@@ -4,14 +4,15 @@ By default every molecule in a dataset counts equally, and every conformer of an
 
 ## Weight molecules
 
-Give a protocol one `molecule_weights` value per molecule, in the order the molecules are loaded from `param_settings.molecules`:
+Give a protocol one `molecule_weights` value per molecule in its dataset, in the order the molecules are loaded. This is the protocol's own `molecule_input`, if it has one (see **[Use different molecules in different datasets](use-different-molecules-per-dataset.md)**), or otherwise `param_settings.molecule_input`:
 
 ```yaml
 param_settings:
-    molecules:
-        - CCO
-        - CCCO
-        - CCCCO
+    molecule_input:
+        molecules:
+            - CCO
+            - CCCO
+            - CCCCO
 training_sampling_settings:
 -   sampling_protocol: mm_md_metadynamics_torsion_minimisation
     molecule_weights: [2.0, 1.0, 1.0]
