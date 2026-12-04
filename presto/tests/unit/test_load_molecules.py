@@ -2,13 +2,19 @@
 
 import numpy as np
 import pytest
-from openff.toolkit import Molecule
+from openff.toolkit import Molecule, RDKitToolkitWrapper
 from openff.units import unit
 from scipy.spatial.distance import pdist
 
 from presto.load_molecules import (
+    RDKIT_REGISTRY,
+    MoleculeIndex,
+    find_duplicate_molecules,
     find_problematic_functional_groups,
     load_conformers_for_molecule,
+    load_sdf_molecules,
+    load_smiles_molecules,
+    molecule_smiles,
 )
 
 
@@ -157,3 +163,122 @@ def test_non_sdf_suffix_raises(tmp_path):
     other.write_text("")
     with pytest.raises(ValueError, match=r"ending in \.sdf"):
         load_conformers_for_molecule(target, other)
+
+
+def _smiles_mol(smiles: str) -> Molecule:
+    return load_smiles_molecules(smiles)[0]
+
+
+def _sdf_mol(tmp_path, smiles: str) -> Molecule:
+    """Write a 3D SDF of ``smiles`` and read it back, as SDF inputs are."""
+    molecule = Molecule.from_smiles(smiles, allow_undefined_stereo=True)
+    molecule.generate_conformers(n_conformers=1)
+    path = tmp_path / "molecule.sdf"
+    molecule.to_file(str(path), file_format="sdf")
+    return load_sdf_molecules(str(path))[0]
+
+
+class TestMoleculeIndex:
+    """Exact matching of molecules, stereo included."""
+
+    @pytest.mark.parametrize(
+        ("params", "query", "expected"),
+        [
+            pytest.param(["CC(O)CC"], "CCC(C)O", 0, id="none-none-other-spelling"),
+            pytest.param(["C[C@H](O)CC"], "C[C@H](O)CC", 0, id="R-R"),
+            pytest.param(["C[C@H](O)CC", "C[C@@H](O)CC"], "C[C@@H](O)CC", 1, id="RS-S"),
+            pytest.param(["C[C@H](O)CC", "CC(O)CC"], "CC(O)CC", 1, id="none-and-R"),
+            pytest.param(
+                ["C[C@H](O)C(N)CC", "C[C@@H](O)C(N)CC"],
+                "C[C@@H](O)C(N)CC",
+                1,
+                id="partly-defined",
+            ),
+            pytest.param(["CCO", "CCN"], "NCC", 1, id="different-molecules"),
+        ],
+    )
+    def test_match(self, params, query, expected):
+        """A molecule matches the listed molecule with the same graph and stereo."""
+        index = MoleculeIndex([_smiles_mol(s) for s in params])
+        assert index.match(_smiles_mol(query)) == expected
+
+    @pytest.mark.parametrize(
+        ("params", "query"),
+        [
+            pytest.param(["CC(O)CC"], "C[C@H](O)CC", id="none-R"),
+            pytest.param(["C[C@H](O)CC"], "C[C@@H](O)CC", id="R-S"),
+            pytest.param(["C[C@H](O)CC"], "CC(O)CC", id="R-none"),
+            pytest.param(["C[C@H](O)C(N)CC"], "C[C@H](O)[C@H](N)CC", id="partly-fully"),
+            pytest.param(["C/C=C/C"], "C/C=C\\C", id="E-Z"),
+        ],
+    )
+    def test_stereo_mismatch_raises(self, params, query):
+        """A molecule with different stereo matches nothing, and the error says why."""
+        index = MoleculeIndex([_smiles_mol(s) for s in params])
+        with pytest.raises(ValueError, match="stereochemistry") as exc_info:
+            index.match(_smiles_mol(query))
+        # The message shows the listed molecule, so it can be copied
+        assert molecule_smiles(index.molecules[0]) in str(exc_info.value)
+
+    def test_unrelated_molecule_raises(self):
+        """A molecule with a different graph matches nothing."""
+        index = MoleculeIndex([_smiles_mol("CCO")])
+        with pytest.raises(ValueError, match="matches no molecule"):
+            index.match(_smiles_mol("CCN"))
+
+    def test_sdf_matches_smiles_with_the_same_stereo(self, tmp_path):
+        """A 3D SDF matches the SMILES with the stereo from its coordinates."""
+        sdf_molecule = _sdf_mol(tmp_path, "C[C@H](O)CC")
+        index = MoleculeIndex([_smiles_mol("C[C@@H](O)CC"), _smiles_mol("C[C@H](O)CC")])
+        assert index.match(sdf_molecule) == 1
+
+    def test_sdf_does_not_match_smiles_without_stereo(self, tmp_path):
+        """A 3D SDF always has stereo, so it does not match undefined stereo."""
+        sdf_molecule = _sdf_mol(tmp_path, "C[C@H](O)CC")
+        index = MoleculeIndex([_smiles_mol("CC(O)CC")])
+        with pytest.raises(ValueError, match="stereochemistry"):
+            index.match(sdf_molecule)
+
+    def test_isomorphism_only_checked_within_graph(self, mocker):
+        """Molecules with a different graph are never compared, so matching scales."""
+        molecules = [_smiles_mol("C" * n + "O") for n in range(1, 30)]
+        index = MoleculeIndex(molecules)
+        spy = mocker.spy(Molecule, "are_isomorphic")
+        assert index.match(_smiles_mol("C" * 10 + "O")) == 9
+        assert spy.call_count == 1
+
+
+class TestFindDuplicateMolecules:
+    """Tests for finding molecules given more than once."""
+
+    def test_same_molecule_different_spelling(self):
+        """Two spellings of one molecule are duplicates."""
+        molecules = [_smiles_mol(s) for s in ["CCO", "CCN", "OCC"]]
+        assert find_duplicate_molecules(molecules) == [(0, 2)]
+
+    def test_stereoisomers_are_not_duplicates(self):
+        """Stereoisomers, and undefined stereo, are different molecules."""
+        smiles = [
+            "C[C@H](O)CC",
+            "C[C@@H](O)CC",
+            "CC(O)CC",
+            "C/C=C/C",
+            "C/C=C\\C",
+            "C[C@H](O)C(N)CC",
+            "C[C@H](O)[C@H](N)CC",
+        ]
+        assert find_duplicate_molecules([_smiles_mol(s) for s in smiles]) == []
+
+
+def test_rdkit_registry_holds_only_rdkit():
+    """The registry for stereo perception uses RDKit alone."""
+    assert [type(t) for t in RDKIT_REGISTRY.registered_toolkits] == [
+        RDKitToolkitWrapper
+    ]
+
+
+def test_smiles_loading_uses_rdkit(mocker):
+    """SMILES are read with RDKit, whatever else is installed."""
+    spy = mocker.spy(Molecule, "from_smiles")
+    load_smiles_molecules("CCO")
+    assert spy.call_args.kwargs["toolkit_registry"] is RDKIT_REGISTRY

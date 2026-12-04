@@ -33,7 +33,7 @@ from .find_torsions import (
     DEFAULT_TORSIONS_TO_INCLUDE_SMARTS,
     get_rot_torsions_by_rot_bond,
 )
-from .load_molecules import load_conformers_for_molecule
+from .load_molecules import RDKIT_REGISTRY, load_conformers_for_molecule
 from .metadynamics import Metadynamics
 from .outputs import OutputType, get_mol_path
 from .utils.gpu import cleanup_simulation
@@ -93,7 +93,11 @@ def _copy_mol_and_add_conformers(
     mol = copy.deepcopy(mol)
 
     if starting_conformers is None:
-        mol.generate_conformers(n_conformers=n_conformers, rms_cutoff=0.0 * _ANGSTROM)
+        mol.generate_conformers(
+            n_conformers=n_conformers,
+            rms_cutoff=0.0 * _ANGSTROM,
+            toolkit_registry=RDKIT_REGISTRY,
+        )
         n_gen_conformers = len(mol.conformers)
         if n_gen_conformers < n_conformers:
             logger.warning(
@@ -288,7 +292,12 @@ def _run_md(
             simulation.reporters.remove(reporter)
 
     # Return a Dataset with energies relative to the first snapshot
-    smiles = mol.to_smiles(isomeric=True, explicit_hydrogens=True, mapped=True)
+    smiles = mol.to_smiles(
+        isomeric=True,
+        explicit_hydrogens=True,
+        mapped=True,
+        toolkit_registry=RDKIT_REGISTRY,
+    )
     coords_out = torch.as_tensor(np.array(coords))
     energy_0 = energy[0]
     energy_out = torch.as_tensor(np.array([x - energy_0 for x in energy]))
@@ -751,7 +760,9 @@ def _get_molecule_from_dataset(
     assert len(dataset) == 1, "Dataset should contain exactly one entry."
     entry = dataset[0]
     smiles = entry["smiles"]
-    return openff.toolkit.Molecule.from_smiles(smiles, allow_undefined_stereo=True)
+    return openff.toolkit.Molecule.from_smiles(
+        smiles, allow_undefined_stereo=True, toolkit_registry=RDKIT_REGISTRY
+    )
 
 
 def _find_available_force_group(simulation: Simulation) -> int:

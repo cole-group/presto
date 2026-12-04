@@ -869,6 +869,46 @@ class TestTrainMultipleDatasets:
         totals = [sum(map(float, line.split()[:2])) for line in lines]
         assert totals[-1] < totals[0]
 
+    @pytest.mark.parametrize("train_fn", [train_adam, train_levenberg_marquardt])
+    def test_molecule_indices_reach_the_loss(
+        self, two_dataset_setup, output_paths, train_fn, mocker
+    ):
+        """Every loss evaluation is given the training or test molecule indices."""
+        import presto.train
+        import presto.writers
+
+        spies = [
+            mocker.spy(presto.train, "compute_overall_loss_and_grad"),
+            mocker.spy(presto.writers, "compute_overall_loss_and_grad"),
+        ]
+        closure_spy = mocker.spy(presto.train, "get_loss_closure_fn")
+        setup = two_dataset_setup
+        train_fn(
+            trainable_parameters=setup["trainable_parameters"]
+            .detach()
+            .clone()
+            .requires_grad_(True),
+            initial_parameters=setup["initial_parameters"],
+            trainable=setup["trainable"],
+            topologies=setup["topologies"],
+            datasets=setup["datasets"],
+            datasets_test=setup["datasets_test"],
+            dataset_weights=setup["dataset_weights"],
+            dataset_weights_test=setup["dataset_weights_test"],
+            molecule_indices=[[0], [0]],
+            molecule_indices_test=[[0], [0]],
+            settings=TrainingSettings(n_epochs=2),
+            output_paths=output_paths,
+            device=setup["device"],
+        )
+
+        calls = [call for spy in spies for call in spy.call_args_list]
+        assert calls
+        for call in calls:
+            assert call.kwargs["molecule_indices"] == [[0], [0]]
+        if train_fn is train_levenberg_marquardt:
+            assert closure_spy.call_args.kwargs["molecule_indices"] == [[0], [0]]
+
 
 class TestTrainingRegistry:
     """Tests for the training function registry."""

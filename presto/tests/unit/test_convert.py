@@ -26,7 +26,12 @@ from presto.convert import (
     linearise_harmonics_topology,
     parameterise,
 )
-from presto.settings import MLPSettings, MSMSettings, ParamSettings
+from presto.settings import (
+    MLPSettings,
+    MoleculeInputSettings,
+    MSMSettings,
+    ParamSettings,
+)
 from presto.tests.conftest import SAGE, skip_if_model_unavailable
 
 
@@ -238,8 +243,7 @@ def test_parameterise(tmp_path):
     """Parameterise."""
     skip_if_model_unavailable("aimnet2")
     settings = ParamSettings(
-        molecule_input_type="smiles",
-        molecules="CC",
+        molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CC"),
         initial_force_field="openff-2.1.0.offxml",
         msm_settings=MSMSettings(mlp_settings=MLPSettings(ml_potential="aimnet2")),
     )
@@ -257,8 +261,7 @@ def test_parameterise(tmp_path):
 def test_parameterise_linear(tmp_path):
     """Parameterise linear."""
     settings = ParamSettings(
-        molecule_input_type="smiles",
-        molecules="C",
+        molecule_input=MoleculeInputSettings(input_type="smiles", molecules="C"),
         initial_force_field="openff-2.1.0.offxml",
         linearise_harmonics=True,
         msm_settings=None,
@@ -740,8 +743,7 @@ def test_parameterise_reproduces_sage(bespoke_types, max_periodicity):
     smiles = list(_SAGE_PROBLEM_TORSION_SMILES)
     kwargs = {} if bespoke_types else {"type_generation_settings": {}}
     settings = ParamSettings(
-        molecule_input_type="smiles",
-        molecules=smiles,
+        molecule_input=MoleculeInputSettings(input_type="smiles", molecules=smiles),
         initial_force_field=SAGE,
         msm_settings=None,
         expand_torsions=True,
@@ -945,8 +947,7 @@ class TestParameteriseExtended:
     def test_parameterise_with_expand_torsions(self):
         """Test parameterise with expand_torsions enabled."""
         settings = ParamSettings(
-            molecule_input_type="smiles",
-            molecules="CCCC",
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCCC"),
             initial_force_field=SAGE,
             expand_torsions=True,
             msm_settings=None,
@@ -976,8 +977,9 @@ class TestParameteriseExtended:
     def test_parameterise_multiple_molecules(self):
         """Test parameterise with multiple molecules."""
         settings = ParamSettings(
-            molecule_input_type="smiles",
-            molecules=["C", "CC"],
+            molecule_input=MoleculeInputSettings(
+                input_type="smiles", molecules=["C", "CC"]
+            ),
             initial_force_field=SAGE,
             msm_settings=None,
         )
@@ -992,8 +994,9 @@ class TestParameteriseExtended:
     def test_parameterise_reports_both_stages_for_one_molecule(self):
         """A molecule failing MSM is still charged, so one report lists both problems."""
         settings = ParamSettings(
-            molecule_input_type="smiles",
-            molecules=["C", "CC"],
+            molecule_input=MoleculeInputSettings(
+                input_type="smiles", molecules=["C", "CC"]
+            ),
             initial_force_field=SAGE,
             expand_torsions=False,
             msm_settings=MSMSettings(mlp_settings=MLPSettings(ml_potential="aimnet2")),
@@ -1026,8 +1029,9 @@ class TestParameteriseExtended:
     def test_parameterise_reports_every_failing_molecule(self):
         """Every molecule is attempted, and one error lists all the failures."""
         settings = ParamSettings(
-            molecule_input_type="smiles",
-            molecules=["C", "CC", "CCC"],
+            molecule_input=MoleculeInputSettings(
+                input_type="smiles", molecules=["C", "CC", "CCC"]
+            ),
             initial_force_field=SAGE,
             expand_torsions=False,
             msm_settings=None,

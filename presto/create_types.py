@@ -13,6 +13,7 @@ from openff.units import Quantity, unit
 from rdkit import Chem
 from rdkit.Chem import rdqueries
 
+from .load_molecules import molecule_smiles
 from .settings import TypeGenerationSettings
 from .utils.typing import NonLinearValenceType
 
@@ -458,7 +459,7 @@ def add_library_charges_to_forcefield(
     for mol in mols:
         if mol.partial_charges is None:
             raise ValueError(
-                f"Molecule {mol.to_smiles(explicit_hydrogens=False)} is missing "
+                f"Molecule {molecule_smiles(mol)} is missing "
                 "partial charges. Set Molecule.partial_charges before generating "
                 "library charges."
             )
@@ -468,7 +469,7 @@ def add_library_charges_to_forcefield(
         formal_sum = mol.total_charge.m_as(unit.elementary_charge)
         if abs(charge_sum - formal_sum) > 0.01:
             raise ValueError(
-                f"Partial charges of molecule {mol.to_smiles(explicit_hydrogens=False)} "
+                f"Partial charges of molecule {molecule_smiles(mol)} "
                 f"sum to {charge_sum:.4f} e, which differs from its formal charge of "
                 f"{formal_sum:.4f} e by more than 0.01 e. Library charges would not "
                 "produce an integral net charge. Please ensure that the partial charges "

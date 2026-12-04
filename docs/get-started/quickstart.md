@@ -38,7 +38,7 @@ For reproducible runs, edit a settings file:
 
 ```bash
 presto write-default-yaml workflow_settings.yaml
-# edit the `param_settings.molecules` field
+# edit the `param_settings.molecule_input.molecules` field
 presto train-from-yaml workflow_settings.yaml
 ```
 

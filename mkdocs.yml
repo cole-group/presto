@@ -33,6 +33,7 @@ nav:
   - Fit a single molecule: how-to/fit-single-molecule.md
   - Fit a congeneric series: how-to/fit-congeneric-series.md
   - Use SDF inputs: how-to/use-sdf-inputs.md
+  - Use different molecules in different datasets: how-to/use-different-molecules-per-dataset.md
   - Use starting conformers: how-to/use-starting-conformers.md
   - Use a pre-computed dataset: how-to/use-precomputed-dataset.md
   - Use custom charges: how-to/use-custom-charges.md

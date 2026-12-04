@@ -20,6 +20,7 @@ from presto.settings import (
     MLMDSamplingSettings,
     MMMDMetadynamicsTorsionMinimisationSamplingSettings,
     MMMDSamplingSettings,
+    MoleculeInputSettings,
     ParamSettings,
     WorkflowSettings,
 )
@@ -67,7 +68,7 @@ class TestWriteDefaultYAML:
 
         # Should be able to load now
         settings = WorkflowSettings.from_yaml(yaml_path)
-        assert settings.param_settings.molecules == ["CCO"]
+        assert settings.param_settings.molecule_input.molecules == ["CCO"]
 
 
 class TestTrainFromYAML:
@@ -97,7 +98,9 @@ class TestTrainFromCli:
         with patch("presto._cli.get_bespoke_force_field") as mock_get_ff:
             cmd = TrainFromCli(
                 param_settings=ParamSettings(
-                    molecule_input_type="smiles", molecules="CCO"
+                    molecule_input=MoleculeInputSettings(
+                        input_type="smiles", molecules="CCO"
+                    )
                 ),
                 device_type="cpu",
             )
@@ -111,7 +114,10 @@ class TestTrainFromCli:
         )
         assert settings.testing_sampling_settings == (
             WorkflowSettings(
-                param_settings=ParamSettings(molecules="CCO"), device_type="cpu"
+                param_settings=ParamSettings(
+                    molecule_input=MoleculeInputSettings(molecules="CCO")
+                ),
+                device_type="cpu",
             ).testing_sampling_settings
         )
 
@@ -122,7 +128,7 @@ class TestTrainFromCli:
             cli_args=[
                 "--device-type",
                 "cpu",
-                "--param-settings.molecules",
+                "--param-settings.molecule-input.molecules",
                 "CCO",
                 "--training-sampling-settings.sampling-protocol",
                 "mm_md",
@@ -150,7 +156,9 @@ class TestTrainFromCli:
     def test_one_item_list_accepted(self):
         """A one-item list is the same as a single protocol."""
         cmd = TrainFromCli(
-            param_settings=ParamSettings(molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(molecules="CCO")
+            ),
             device_type="cpu",
             training_sampling_settings=[MMMDSamplingSettings()],
         )
@@ -163,7 +171,9 @@ class TestTrainFromCli:
         """The CLI is for simple fits, so more than one protocol is an error."""
         with pytest.raises(ValidationError, match="train-from-yaml"):
             TrainFromCli(
-                param_settings=ParamSettings(molecules="CCO"),
+                param_settings=ParamSettings(
+                    molecule_input=MoleculeInputSettings(molecules="CCO")
+                ),
                 device_type="cpu",
                 **{field: [MMMDSamplingSettings(), MLMDSamplingSettings()]},
             )
@@ -176,7 +186,7 @@ class TestTrainFromCli:
                 cli_args=[
                     "--device-type",
                     "cpu",
-                    "--param-settings.molecules",
+                    "--param-settings.molecule-input.molecules",
                     "CCO",
                     "--training-sampling-settings",
                     '[{"sampling_protocol": "mm_md"}, {"sampling_protocol": "ml_md"}]',
@@ -190,7 +200,9 @@ class TestTrainFromCli:
         from presto.settings import PreComputedDatasetSettings
 
         cmd = TrainFromCli(
-            param_settings=ParamSettings(molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(molecules="CCO")
+            ),
             device_type="cpu",
             memory=True,
             training_sampling_settings=PreComputedDatasetSettings(
@@ -206,7 +218,9 @@ class TestTrainFromCli:
 
         # One molecule, but two molecule weights
         cmd = TrainFromCli(
-            param_settings=ParamSettings(molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(molecules="CCO")
+            ),
             device_type="cpu",
             training_sampling_settings=MMMDSamplingSettings(
                 molecule_weights=[1.0, 1.0]
@@ -216,6 +230,87 @@ class TestTrainFromCli:
             (ValidationError, InvalidSettingsError), match="2 molecule weights"
         ):
             cmd.to_workflow_settings()
+
+
+class TestMoleculeFlags:
+    """The short molecule flags of `presto train`, and per-dataset molecules."""
+
+    @staticmethod
+    def _run(*args: str) -> WorkflowSettings:
+        """Parse ``presto train <args>`` and return the settings it would fit with."""
+        from presto._cli import CLI
+
+        with (
+            patch("presto._cli.get_bespoke_force_field") as mock_get_ff,
+            patch("presto._cli.setup_logging_for_cli"),
+        ):
+            CliApp.run(CLI, cli_args=["train", "--device-type", "cpu", *args])
+        return mock_get_ff.call_args.args[0]
+
+    def test_short_flags(self):
+        """The short flags set the param molecules and their input type."""
+        settings = self._run(
+            "--param-settings.molecules",
+            "CCO",
+            "--param-settings.molecules",
+            "CCN",
+            "--param-settings.molecule-input-type",
+            "smiles",
+        )
+        assert settings.param_settings.molecule_input == MoleculeInputSettings(
+            input_type="smiles", molecules=["CCO", "CCN"]
+        )
+
+    def test_nested_flags(self):
+        """The full nested flags work alongside the short ones."""
+        settings = self._run(
+            "--param-settings.molecule-input.input-type",
+            "smiles",
+            "--param-settings.molecule-input.molecules",
+            "CCO",
+        )
+        assert settings.param_settings.molecule_input.molecules == ["CCO"]
+
+    def test_help_lists_the_short_flags(self, capsys):
+        """`presto train --help` shows the short molecule flags."""
+        from presto._cli import CLI
+
+        with pytest.raises(SystemExit):
+            CliApp.run(CLI, cli_args=["train", "--help"])
+        help_text = capsys.readouterr().out
+        assert "--param-settings.molecules" in help_text
+        assert "--param-settings.molecule-input-type" in help_text
+
+    def test_testing_dataset_molecules(self):
+        """The testing dataset can sample some of the molecules from the CLI."""
+        from presto.outputs import DatasetSplit
+
+        settings = self._run(
+            "--param-settings.molecules",
+            "CCO",
+            "--param-settings.molecules",
+            "CCN",
+            "--testing-sampling-settings.sampling-protocol",
+            "ml_md",
+            "--testing-sampling-settings.molecule-input.molecules",
+            "NCC",
+        )
+        assert settings.dataset_molecule_indices(DatasetSplit.TEST) == [[1]]
+        assert settings.dataset_molecule_indices(DatasetSplit.TRAIN) == [[0, 1]]
+
+    def test_training_dataset_must_include_every_molecule(self):
+        """The one CLI training dataset must include every molecule."""
+        with pytest.raises(ValidationError, match="1: CCN"):
+            self._run(
+                "--param-settings.molecules",
+                "CCO",
+                "--param-settings.molecules",
+                "CCN",
+                "--training-sampling-settings.sampling-protocol",
+                "mm_md",
+                "--training-sampling-settings.molecule-input.molecules",
+                "CCO",
+            )
 
 
 class TestClean:
@@ -239,7 +334,11 @@ class TestClean:
 
         # Create a settings file and some output
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             output_dir=tmp_path,
             device_type="cpu",
         )
@@ -268,7 +367,11 @@ class TestClean:
         """Cleaning never imports the user's conformer weights function."""
         monkeypatch.chdir(tmp_path)
         settings = WorkflowSettings(
-            param_settings=ParamSettings(molecule_input_type="smiles", molecules="CCO"),
+            param_settings=ParamSettings(
+                molecule_input=MoleculeInputSettings(
+                    input_type="smiles", molecules="CCO"
+                )
+            ),
             output_dir=tmp_path,
             device_type="cpu",
             training_sampling_settings=MMMDSamplingSettings(

@@ -62,9 +62,10 @@ Point `initial_force_field` at the `.offxml` you wrote:
 
 ```yaml
 param_settings:
-    molecule_input_type: smiles
-    molecules:
-        - CCO
+    molecule_input:
+        input_type: smiles
+        molecules:
+            - CCO
     initial_force_field: custom_charges.offxml
 ```
 
