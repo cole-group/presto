@@ -52,6 +52,9 @@ from .utils.typing import (
 _DEFAULT_INPUT_PLACEHOLDER = "CHANGEME"
 _RUNTIME_OBJECT_PLACEHOLDER = "__PRESTO_RUNTIME_OBJECT_PLACEHOLDER__"
 
+MAX_TORSION_PERIODICITY = 6
+"""The highest periodicity that torsion expansion can add."""
+
 
 def _replace_non_serializable(obj: dict[str, Any]) -> dict[str, Any]:
     """Recursively replace non-JSON-serializable values with the runtime placeholder."""
@@ -910,7 +913,7 @@ class TrainingSettings(_DefaultSettings):
         description="Target value to regularise parameters towards. 'initial' is the initial parameter value, "
         "'zero' is zero.",
     )
-    angle_equilibrium_regularisation: float = Field(
+    linear_angle_equilibrium_regularisation: float = Field(
         1000.0,
         ge=0.0,
         description="Weight of the restraint holding the equilibrium value of each trained "
@@ -968,7 +971,9 @@ class TypeGenerationSettings(_DefaultSettings):
     max_extend_distance: int = Field(
         -1,
         description="Maximum number of bonds to extend from the atoms to which the potential is applied "
-        "when generating tagged SMARTS patterns. A value of -1 means no limit.",
+        "when generating tagged SMARTS patterns. A value of -1 means no limit. For proper torsions, "
+        "the distance is counted from the two central atoms plus one bond, so that every torsion "
+        "about a bond shares one environment.",
     )
     include: list[str] = Field(
         [],
@@ -1066,7 +1071,17 @@ class ParamSettings(_DefaultSettings):
 
     expand_torsions: bool = Field(
         True,
-        description="Whether to expand the torsion periodicities up to 4.",
+        description="Whether to make periodicities 1 to expand_torsions_max_periodicity "
+        "present on every proper torsion, so that they can all be trained. Existing "
+        "terms are kept and torsion energies are unchanged.",
+    )
+
+    expand_torsions_max_periodicity: int = Field(
+        4,
+        ge=1,
+        le=MAX_TORSION_PERIODICITY,
+        description="The highest periodicity added to every proper torsion when "
+        "expand_torsions is True. Existing terms with higher periodicities are kept.",
     )
 
     linearise_harmonics: bool = Field(
@@ -1306,18 +1321,18 @@ class WorkflowSettings(_DefaultSettings):
         return self
 
     @model_validator(mode="after")
-    def validate_angle_equilibrium_regularisation(self) -> Self:
+    def validate_linear_angle_equilibrium_regularisation(self) -> Self:
         """Check the angle equilibrium restraint is only used with linearised harmonics.
 
         The restraint acts on LinearAngles parameters, so it would silently do nothing
         if the harmonics are not linearised.
         """
-        weight = self.training_settings.angle_equilibrium_regularisation
+        weight = self.training_settings.linear_angle_equilibrium_regularisation
         if weight > 0.0 and not self.param_settings.linearise_harmonics:
             raise InvalidSettingsError(
-                f"TrainingSettings.angle_equilibrium_regularisation is {weight}, but "
+                f"TrainingSettings.linear_angle_equilibrium_regularisation is {weight}, but "
                 "ParamSettings.linearise_harmonics is False. The restraint acts only on "
-                "linearised angles, so set angle_equilibrium_regularisation to 0 or "
+                "linearised angles, so set linear_angle_equilibrium_regularisation to 0 or "
                 "linearise the harmonics."
             )
 

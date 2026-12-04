@@ -6,6 +6,8 @@ from openff.toolkit import ForceField, Molecule
 from openmm import CustomBondForce, LangevinMiddleIntegrator, System, unit
 from openmm.app import Simulation, Topology
 
+from presto.tests.conftest import SAGE
+
 from ...hessian import calculate_hessian
 from ...sample import _get_integrator
 
@@ -213,7 +215,7 @@ def test_calculate_hessian_ethanol():
     # Create an OpenMM System and input coordinates for testing
     molecule = Molecule.from_smiles("CCO")
     molecule.generate_conformers(n_conformers=1)
-    forcefield = ForceField("openff_unconstrained-2.3.0.offxml")
+    forcefield = ForceField(SAGE)
     system = forcefield.create_openmm_system(molecule.to_topology())
     simulation = Simulation(
         topology=molecule.to_topology().to_openmm(),

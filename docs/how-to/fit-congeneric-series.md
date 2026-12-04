@@ -14,6 +14,8 @@ For the conceptual treatment, see **[Concepts → Type generation and SMIRKS spe
 
 `max_extend_distance` is the number of bonds outward from each tagged atom that the SMIRKS is allowed to extend.
 
+Proper torsions grow from their central bond instead, one bond further. See [Proper torsions](../concepts/type-generation.md#proper-torsions).
+
 - `-1` (default) — no limit; SMIRKS specifies the whole molecule.
 - `2` — typically a reasonable starting point for a congeneric series. Shared substructures up to 2 bonds out collapse onto the same parameter.
 

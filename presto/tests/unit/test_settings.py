@@ -630,16 +630,18 @@ class TestTrainingSettings:
         assert settings.learning_rate_decay == 1.0
         # loss_energy_weight and loss_force_weight are now in sampling settings
 
-    def test_angle_equilibrium_regularisation(self, tmp_path):
+    def test_linear_angle_equilibrium_regularisation(self, tmp_path):
         """The weight defaults to 1000, must not be negative and survives YAML."""
-        assert TrainingSettings().angle_equilibrium_regularisation == 1000.0
+        assert TrainingSettings().linear_angle_equilibrium_regularisation == 1000.0
         with pytest.raises(ValidationError):
-            TrainingSettings(angle_equilibrium_regularisation=-1.0)
+            TrainingSettings(linear_angle_equilibrium_regularisation=-1.0)
 
         yaml_path = tmp_path / "training.yaml"
-        TrainingSettings(angle_equilibrium_regularisation=10.0).to_yaml(yaml_path)
+        TrainingSettings(linear_angle_equilibrium_regularisation=10.0).to_yaml(
+            yaml_path
+        )
         loaded = TrainingSettings.from_yaml(yaml_path)
-        assert loaded.angle_equilibrium_regularisation == 10.0
+        assert loaded.linear_angle_equilibrium_regularisation == 10.0
 
     def test_optimiser_validation(self):
         """Test that only valid optimisers are accepted."""
@@ -940,6 +942,25 @@ class TestParamSettings:
         """Test that expand torsions is True by default."""
         settings = ParamSettings(molecule_input_type="smiles", molecules="CCO")
         assert settings.expand_torsions is True
+        assert settings.expand_torsions_max_periodicity == 4
+
+    @pytest.mark.parametrize(
+        ("max_periodicity", "valid"),
+        [(0, False), (1, True), (6, True), (7, False)],
+    )
+    def test_expand_torsions_max_periodicity_bounds(self, max_periodicity, valid):
+        """Test that maximum torsion periodicities from 1 to 6 are accepted."""
+        kwargs = {
+            "molecule_input_type": "smiles",
+            "molecules": "CCO",
+            "expand_torsions_max_periodicity": max_periodicity,
+        }
+        if valid:
+            settings = ParamSettings(**kwargs)
+            assert settings.expand_torsions_max_periodicity == max_periodicity
+        else:
+            with pytest.raises(ValidationError):
+                ParamSettings(**kwargs)
 
     @given(smiles=st.sampled_from(["CCO", "CC", "C", "CCCC", "c1ccccc1"]))
     @hypothesis_settings(max_examples=5)
@@ -1015,7 +1036,9 @@ class TestWorkflowSettings:
             "ProperTorsions": TrainingSettings().parameter_configs["ProperTorsions"]
         }
 
-        with pytest.raises(ValidationError, match="angle_equilibrium_regularisation"):
+        with pytest.raises(
+            ValidationError, match="linear_angle_equilibrium_regularisation"
+        ):
             WorkflowSettings(
                 param_settings=param_settings,
                 training_settings=TrainingSettings(parameter_configs=parameter_configs),
@@ -1025,10 +1048,10 @@ class TestWorkflowSettings:
             param_settings=param_settings,
             training_settings=TrainingSettings(
                 parameter_configs=parameter_configs,
-                angle_equilibrium_regularisation=0.0,
+                linear_angle_equilibrium_regularisation=0.0,
             ),
         )
-        assert settings.training_settings.angle_equilibrium_regularisation == 0.0
+        assert settings.training_settings.linear_angle_equilibrium_regularisation == 0.0
 
     def test_device_property(self, valid_workflow_settings):
         """Test that device property returns torch.device."""

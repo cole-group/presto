@@ -1,13 +1,16 @@
 """Unit tests for convert.py."""
 
+import copy
 import math
 from unittest import mock
 
+import numpy as np
 import openff.interchange
 import openff.toolkit
 import pytest
 import smee
 import torch
+from openff.interchange.drivers import get_openmm_energies
 from openff.units import unit as off_unit
 
 from presto._exceptions import MoleculeParameterisationError
@@ -24,7 +27,7 @@ from presto.convert import (
     parameterise,
 )
 from presto.settings import MLPSettings, MSMSettings, ParamSettings
-from presto.tests.conftest import skip_if_model_unavailable
+from presto.tests.conftest import SAGE, skip_if_model_unavailable
 
 
 @pytest.mark.parametrize(
@@ -358,7 +361,7 @@ class TestConvertToSmirnoffExtended:
         )
 
         ff = smee.TensorForceField(potentials=[bond_pot])
-        base_ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        base_ff = openff.toolkit.ForceField(SAGE)
         original_bond_count = len(base_ff.get_parameter_handler("Bonds").parameters)
 
         off_ff = convert_to_smirnoff(ff, base=base_ff)
@@ -434,56 +437,126 @@ class TestConvertToSmirnoffExtended:
             convert_to_smirnoff(ff)
 
 
+# Molecules covering every Sage 2.3.0 proper torsion which the original expansion got
+# wrong: t93 and t95 have idivf=3, t25 and t26 repeat periodicities, and t155 and t156
+# have periodicities 5 and 6.
+_SAGE_PROBLEM_TORSION_SMILES = {
+    "CO": {"t93"},
+    "COC": {"t95"},
+    "CSC(=O)CN": {"t25"},
+    "CSC(=O)CNC(C)=O": {"t26"},
+    "CS(=O)(=O)N=C(C)C": {"t155", "t156"},
+}
+
+# Not in Sage, and added last, so it wins the central torsion of butane.
+_SYNTHETIC_SMIRKS = "[#6H3:1]-[#6X4:2]-[#6X4:3]-[#6H3:4]"
+
+
+def _molecule_with_conformers(smiles: str) -> openff.toolkit.Molecule:
+    mol = openff.toolkit.Molecule.from_smiles(smiles, allow_undefined_stereo=True)
+    # Without rms_cutoff=0, small molecules such as methanol get a single conformer.
+    mol.generate_conformers(n_conformers=10, rms_cutoff=0.0 * off_unit.angstrom)
+    return mol
+
+
+def _openmm_energies(
+    ff: openff.toolkit.ForceField, mol: openff.toolkit.Molecule
+) -> np.ndarray:
+    """Total OpenMM energies (kcal/mol) of each conformer."""
+    interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
+    energies = []
+    for conformer in mol.conformers:
+        interchange.positions = conformer
+        report = get_openmm_energies(interchange)
+        energies.append(report.total_energy.m_as(off_unit.kilocalorie_per_mole))
+    return np.array(energies)
+
+
+def _add_synthetic_torsion(ff: openff.toolkit.ForceField) -> openff.toolkit.ForceField:
+    """Add a torsion with periodicities 1, 2, 4 and 6 and idivf 2 for butane."""
+    ff = copy.deepcopy(ff)
+    ff["ProperTorsions"].add_parameter(
+        parameter_kwargs={
+            "smirks": _SYNTHETIC_SMIRKS,
+            "id": "t-synthetic",
+            "periodicity": [1, 2, 4, 6],
+            "k": [x * off_unit.kilocalorie_per_mole for x in [0.5, -0.3, 0.2, 0.7]],
+            "phase": [x * off_unit.degree for x in [0.0, 180.0, 90.0, 0.0]],
+            "idivf": [2.0] * 4,
+        }
+    )
+    return ff
+
+
+def _torsion(ff: openff.toolkit.ForceField, parameter_id: str):
+    return ff["ProperTorsions"].get_parameter({"id": parameter_id})[0]
+
+
+def _terms(param) -> set[tuple[int, float, float]]:
+    """The (periodicity, k / idivf, phase) terms of a torsion parameter."""
+    return {
+        (
+            periodicity,
+            k.m_as(off_unit.kilocalorie_per_mole) / idivf,
+            phase.m_as(off_unit.degree),
+        )
+        for periodicity, k, phase, idivf in zip(
+            param.periodicity, param.k, param.phase, param.idivf, strict=True
+        )
+    }
+
+
+def _assert_expanded(param, max_periodicity: int = 4) -> None:
+    assert set(range(1, max_periodicity + 1)) <= set(param.periodicity)
+    assert param.periodicity == sorted(param.periodicity)
+    assert param.idivf == [1.0] * len(param.periodicity)
+    assert len(param.k) == len(param.phase) == len(param.periodicity)
+
+
 class TestExpandTorsions:
     """Test _expand_torsions function."""
 
     def test_expand_torsions_default(self):
-        """Test expanding torsions to K0-4."""
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        """Every torsion gains periodicities 1-4 and idivf 1."""
+        ff = openff.toolkit.ForceField(SAGE)
         expanded_ff = _expand_torsions(ff)
 
-        # Check that torsions have been expanded
-        torsion_handler = expanded_ff.get_parameter_handler("ProperTorsions")
-        for param in torsion_handler.parameters:
-            # All should now have 4 periodicities
-            assert len(param.k) == 4
-            assert len(param.periodicity) == 4
-            assert param.periodicity == [1, 2, 3, 4]
+        for param in expanded_ff.get_parameter_handler("ProperTorsions").parameters:
+            _assert_expanded(param)
 
     def test_expand_torsions_with_exclusions(self):
-        """Test expanding torsions with exclusions."""
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        """Excluded torsions are left unchanged and the rest are expanded."""
+        ff = openff.toolkit.ForceField(SAGE)
+        original = ff["ProperTorsions"].parameters[0]
+        excluded_smirks = original.smirks
 
-        # Get a specific SMIRKS to exclude
-        torsion_handler = ff.get_parameter_handler("ProperTorsions")
-        if len(torsion_handler.parameters) > 0:
-            excluded_smirks = torsion_handler.parameters[0].smirks
+        expanded_ff = _expand_torsions(ff, excluded_smirks=[excluded_smirks])
 
-            expanded_ff = _expand_torsions(ff, excluded_smirks=[excluded_smirks])
+        expanded_handler = expanded_ff.get_parameter_handler("ProperTorsions")
+        excluded = expanded_handler.get_parameter({"smirks": excluded_smirks})[0]
+        assert excluded.to_dict() == original.to_dict()
 
-            # The excluded parameter should not be expanded
-            expanded_handler = expanded_ff.get_parameter_handler("ProperTorsions")
-            _ = expanded_handler.get_parameter({"smirks": excluded_smirks})[0]
+        expanded_count = 0
+        for param in expanded_handler.parameters:
+            if param.smirks != excluded_smirks:
+                _assert_expanded(param)
+                expanded_count += 1
 
-            # Others should be expanded
-            expanded_count = 0
-            for param in expanded_handler.parameters:
-                if param.smirks != excluded_smirks:
-                    assert len(param.k) == 4
-                    expanded_count += 1
-
-            assert expanded_count > 0
+        # No parameter is added or dropped, and all but the excluded one are expanded.
+        original_count = len(ff["ProperTorsions"].parameters)
+        assert len(expanded_handler.parameters) == original_count
+        assert expanded_count == original_count - 1
 
     def test_expand_torsions_preserves_existing_values(self):
         """Test that existing k values are preserved in the correct positions."""
-        ff = openff.toolkit.ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = openff.toolkit.ForceField(SAGE)
         torsion_handler = ff.get_parameter_handler("ProperTorsions")
 
         # Find a parameter with specific periodicity
         for param in torsion_handler.parameters:
             if 2 in param.periodicity:
                 original_idx = param.periodicity.index(2)
-                original_k2 = param.k[original_idx]
+                original_k2 = param.k[original_idx] / param.idivf[original_idx]
                 original_phase2 = param.phase[original_idx]
                 smirks = param.smirks
                 break
@@ -495,8 +568,218 @@ class TestExpandTorsions:
         expanded_param = expanded_handler.get_parameter({"smirks": smirks})[0]
 
         # The k value for periodicity 2 should be preserved
-        assert expanded_param.k[1] == original_k2
-        assert expanded_param.phase[1] == original_phase2
+        expanded_idx = expanded_param.periodicity.index(2)
+        assert expanded_param.k[expanded_idx] == original_k2
+        assert expanded_param.phase[expanded_idx] == original_phase2
+
+    def test_expand_torsions_does_not_modify_input(self):
+        """The input force field is left unchanged."""
+        ff = openff.toolkit.ForceField(SAGE)
+        before = [p.to_dict() for p in ff["ProperTorsions"].parameters]
+
+        _expand_torsions(ff)
+
+        assert [p.to_dict() for p in ff["ProperTorsions"].parameters] == before
+
+    @pytest.mark.parametrize(
+        "smiles", list(_SAGE_PROBLEM_TORSION_SMILES), ids=lambda s: s
+    )
+    def test_expand_torsions_preserves_openmm_energy(self, smiles):
+        """Expanding Sage torsions does not change the OpenMM energy."""
+        ff = openff.toolkit.ForceField(SAGE)
+        mol = _molecule_with_conformers(smiles)
+
+        labels = ff.label_molecules(mol.to_topology())[0]["ProperTorsions"]
+        assert _SAGE_PROBLEM_TORSION_SMILES[smiles] <= {
+            param.id for param in labels.values()
+        }
+        assert len(mol.conformers) > 1
+
+        expected = _openmm_energies(ff, mol)
+        actual = _openmm_energies(_expand_torsions(ff), mol)
+
+        np.testing.assert_allclose(actual, expected, rtol=0.0, atol=1e-10)
+
+    def test_expand_torsions_divides_k_by_idivf(self):
+        """A term with idivf 3 becomes a term with a third of the k and idivf 1."""
+        ff = openff.toolkit.ForceField(SAGE)
+        original = _torsion(ff, "t93")
+        assert original.periodicity == [3]
+        assert original.idivf == [3.0]
+
+        expanded = _torsion(_expand_torsions(ff), "t93")
+
+        assert expanded.periodicity == [1, 2, 3, 4]
+        assert expanded.idivf == [1.0] * 4
+        assert expanded.k[2] == original.k[0] / 3.0
+        assert expanded.phase[2] == original.phase[0]
+
+    def test_expand_torsions_adds_missing_periodicities_and_keeps_extra_terms(self):
+        """Missing periodicities are added with zero k and no term is dropped."""
+        ff = _add_synthetic_torsion(openff.toolkit.ForceField(SAGE))
+        mol = _molecule_with_conformers("CCCC")
+        labels = ff.label_molecules(mol.to_topology())[0]["ProperTorsions"]
+        assert "t-synthetic" in {param.id for param in labels.values()}
+
+        expanded_ff = _expand_torsions(ff)
+
+        synthetic = _torsion(expanded_ff, "t-synthetic")
+        assert synthetic.periodicity == [1, 2, 3, 4, 6]
+        assert [k.m_as(off_unit.kilocalorie_per_mole) for k in synthetic.k] == [
+            0.25,
+            -0.15,
+            0.0,
+            0.1,
+            0.35,
+        ]
+        assert [phase.m_as(off_unit.degree) for phase in synthetic.phase] == [
+            0.0,
+            180.0,
+            0.0,
+            90.0,
+            0.0,
+        ]
+        assert synthetic.idivf == [1.0] * 5
+        np.testing.assert_allclose(
+            _openmm_energies(expanded_ff, mol),
+            _openmm_energies(ff, mol),
+            rtol=0.0,
+            atol=1e-10,
+        )
+
+        # Sage terms with periodicities above 4 are kept.
+        t155 = _torsion(expanded_ff, "t155")
+        assert t155.periodicity == [1, 2, 3, 4, 5, 6]
+        assert _terms(t155) == _terms(_torsion(ff, "t155"))
+
+        # Both periodicity 2 terms of t25 are kept, in their original order.
+        t25 = _torsion(expanded_ff, "t25")
+        assert t25.periodicity == [1, 2, 2, 3, 4]
+        assert [phase.m_as(off_unit.degree) for phase in t25.phase] == [
+            90.0,
+            0.0,
+            270.0,
+            0.0,
+            0.0,
+        ]
+
+    @pytest.mark.parametrize("max_periodicity", [1, 4, 6])
+    def test_expand_torsions_max_periodicity(self, max_periodicity):
+        """Periodicities 1 to max_periodicity are added, keeping the energy."""
+        ff = _add_synthetic_torsion(openff.toolkit.ForceField(SAGE))
+        mol = _molecule_with_conformers("CCCC")
+
+        expanded_ff = _expand_torsions(ff, max_periodicity=max_periodicity)
+
+        for param in expanded_ff["ProperTorsions"].parameters:
+            _assert_expanded(param, max_periodicity)
+        expected_synthetic = sorted(set(range(1, max_periodicity + 1)) | {1, 2, 4, 6})
+        assert _torsion(expanded_ff, "t-synthetic").periodicity == expected_synthetic
+        np.testing.assert_allclose(
+            _openmm_energies(expanded_ff, mol),
+            _openmm_energies(ff, mol),
+            rtol=0.0,
+            atol=1e-10,
+        )
+
+    @pytest.mark.parametrize(
+        "parameter_kwargs",
+        [
+            {
+                "k_bondorder": [
+                    {
+                        1: 0.5 * off_unit.kilocalorie_per_mole,
+                        2: 1.0 * off_unit.kilocalorie_per_mole,
+                    }
+                ],
+                "idivf": [1.0],
+            },
+            {"k": [0.5 * off_unit.kilocalorie_per_mole]},
+        ],
+        ids=["bond_order_interpolated_k", "no_idivf"],
+    )
+    def test_expand_torsions_warns_and_skips_unconvertible(self, parameter_kwargs):
+        """Torsions that cannot be converted exactly are left unchanged, with a warning."""
+        ff = openff.toolkit.ForceField(SAGE)
+        ff["ProperTorsions"].add_parameter(
+            parameter_kwargs={
+                "smirks": _SYNTHETIC_SMIRKS,
+                "id": "t-unconvertible",
+                "periodicity": [3],
+                "phase": [0.0 * off_unit.degree],
+                **parameter_kwargs,
+            }
+        )
+        original = _torsion(ff, "t-unconvertible").to_dict()
+
+        with pytest.warns(
+            UserWarning, match="Not expanding proper torsion t-unconvertible"
+        ):
+            expanded_ff = _expand_torsions(ff)
+
+        assert _torsion(expanded_ff, "t-unconvertible").to_dict() == original
+
+    @pytest.mark.parametrize("max_periodicity", [0, 7])
+    def test_expand_torsions_rejects_invalid_max_periodicity(self, max_periodicity):
+        """max_periodicity must lie between 1 and 6."""
+        ff = openff.toolkit.ForceField(SAGE)
+        with pytest.raises(ValueError, match="max_periodicity"):
+            _expand_torsions(ff, max_periodicity=max_periodicity)
+
+
+@pytest.mark.parametrize(
+    "bespoke_types", [False, True], ids=["generic_only", "bespoke"]
+)
+@pytest.mark.parametrize("max_periodicity", [4, 6])
+def test_parameterise_reproduces_sage(bespoke_types, max_periodicity):
+    """Parameterising with Sage, without training, reproduces the Sage energies.
+
+    This covers both the tensor force field used during training and the SMIRNOFF
+    force field written to disk.
+    """
+    smiles = list(_SAGE_PROBLEM_TORSION_SMILES)
+    kwargs = {} if bespoke_types else {"type_generation_settings": {}}
+    settings = ParamSettings(
+        molecule_input_type="smiles",
+        molecules=smiles,
+        initial_force_field=SAGE,
+        msm_settings=None,
+        expand_torsions=True,
+        expand_torsions_max_periodicity=max_periodicity,
+        **kwargs,
+    )
+    sage = openff.toolkit.ForceField(SAGE)
+
+    mols, bespoke_ff, tensor_tops, tensor_ff = parameterise(settings, device="cpu")
+    written_ff = convert_to_smirnoff(tensor_ff, base=bespoke_ff)
+
+    for mol, smi, tensor_top in zip(mols, smiles, tensor_tops, strict=True):
+        labels = sage.label_molecules(mol.to_topology())[0]["ProperTorsions"]
+        assert _SAGE_PROBLEM_TORSION_SMILES[smi] <= {
+            param.id for param in labels.values()
+        }
+        mol.generate_conformers(n_conformers=5, rms_cutoff=0.0 * off_unit.angstrom)
+
+        # The tensor force field used during training.
+        sage_tensor_ff, [sage_tensor_top] = smee.converters.convert_interchange(
+            openff.interchange.Interchange.from_smirnoff(sage, mol.to_topology())
+        )
+        conformers = torch.tensor(
+            np.stack([c.m_as(off_unit.angstrom) for c in mol.conformers])
+        )
+        expected = smee.compute_energy(sage_tensor_top, sage_tensor_ff, conformers)
+        actual = smee.compute_energy(tensor_top, tensor_ff, conformers)
+        torch.testing.assert_close(
+            actual.double(), expected.double(), rtol=0.0, atol=1e-10
+        )
+
+        # The force field written to disk.
+        np.testing.assert_allclose(
+            _openmm_energies(written_ff, mol),
+            _openmm_energies(sage, mol),
+            rtol=0.0,
+            atol=1e-10,
+        )
 
 
 class TestComputeLinearHarmonicParams:
@@ -664,7 +947,7 @@ class TestParameteriseExtended:
         settings = ParamSettings(
             molecule_input_type="smiles",
             molecules="CCCC",
-            initial_force_field="openff_unconstrained-2.3.0.offxml",
+            initial_force_field=SAGE,
             expand_torsions=True,
             msm_settings=None,
         )
@@ -673,25 +956,29 @@ class TestParameteriseExtended:
             settings, device="cpu"
         )
 
-        # Check that torsions were expanded
+        # Check that torsions were expanded. The linear torsions excluded from type
+        # generation are also excluded from expansion.
+        excluded = settings.type_generation_settings["ProperTorsions"].exclude
         torsion_handler = bespoke_ff.get_parameter_handler("ProperTorsions")
         expanded_count = 0
         for param in torsion_handler.parameters:
-            if "bespoke" not in param.id and len(param.k) > 1:
-                # Check if this one was expanded - should have 4 periodicities
-                if any(p in param.periodicity for p in [1, 2, 3, 4]):
-                    assert len(param.k) == 4
-                    expanded_count += 1
+            if "bespoke" not in param.id and param.smirks not in excluded:
+                _assert_expanded(param)
+                expanded_count += 1
 
-        # At least some parameters should have been expanded
-        assert expanded_count > 0
+        # Every generic torsion that is not excluded is kept and expanded.
+        initial_ff = openff.toolkit.ForceField(settings.initial_force_field)
+        assert expanded_count == sum(
+            param.smirks not in excluded
+            for param in initial_ff["ProperTorsions"].parameters
+        )
 
     def test_parameterise_multiple_molecules(self):
         """Test parameterise with multiple molecules."""
         settings = ParamSettings(
             molecule_input_type="smiles",
             molecules=["C", "CC"],
-            initial_force_field="openff_unconstrained-2.3.0.offxml",
+            initial_force_field=SAGE,
             msm_settings=None,
         )
 
@@ -707,7 +994,7 @@ class TestParameteriseExtended:
         settings = ParamSettings(
             molecule_input_type="smiles",
             molecules=["C", "CC"],
-            initial_force_field="openff_unconstrained-2.3.0.offxml",
+            initial_force_field=SAGE,
             expand_torsions=False,
             msm_settings=MSMSettings(mlp_settings=MLPSettings(ml_potential="aimnet2")),
         )
@@ -741,7 +1028,7 @@ class TestParameteriseExtended:
         settings = ParamSettings(
             molecule_input_type="smiles",
             molecules=["C", "CC", "CCC"],
-            initial_force_field="openff_unconstrained-2.3.0.offxml",
+            initial_force_field=SAGE,
             expand_torsions=False,
             msm_settings=None,
         )

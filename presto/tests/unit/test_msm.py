@@ -37,6 +37,7 @@ from presto.msm import (
     unit_vector_normal_to_plane,
 )
 from presto.settings import MLPSettings, MSMSettings
+from presto.tests.conftest import SAGE
 
 # Unit constants for testing (kcal/mol is the standard energy unit throughout)
 _BOND_K_UNIT = off_unit.kilocalorie_per_mole / off_unit.nanometer**2
@@ -130,7 +131,7 @@ def two_atom_coords():
 @pytest.fixture(scope="module")
 def base_forcefield():
     """Shared OpenFF force field instance for MSM integration tests."""
-    return ForceField("openff_unconstrained-2.3.0.offxml")
+    return ForceField(SAGE)
 
 
 @pytest.fixture(scope="module")

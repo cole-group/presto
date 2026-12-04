@@ -18,6 +18,7 @@ from presto.convert import (
 from presto.data_utils import create_dataset_with_uniform_weights
 from presto.outputs import OutputType
 from presto.settings import TrainingSettings
+from presto.tests.conftest import SAGE
 from presto.train import train_adam, train_levenberg_marquardt
 from presto.writers import metrics_columns
 
@@ -51,7 +52,7 @@ def _make_ethanol_training_setup(
     mol.generate_conformers(n_conformers=3, rms_cutoff=0.0 * unit.angstrom)
 
     # Create force field and interchange
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
     interchange = openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
 
     # Convert to tensor representation
@@ -474,7 +475,7 @@ class TestTrainAdam:
         mol2 = Molecule.from_smiles("CCO")
         mol2.generate_conformers(n_conformers=2, rms_cutoff=0.0 * unit.angstrom)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         # Create interchanges for both molecules using the same force field
         interchange1 = openff.interchange.Interchange.from_smirnoff(
@@ -903,7 +904,7 @@ class TestExcludedTorsionsNotTrained:
         mol.generate_conformers(n_conformers=1)
 
         # Create force field and interchange
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         interchange = openff.interchange.Interchange.from_smirnoff(
             ff, mol.to_topology()
         )
@@ -1003,7 +1004,7 @@ def _angle_equilibria(trainable, parameters):
 @pytest.mark.parametrize(
     "train_fn", [train_adam, train_levenberg_marquardt], ids=["adam", "lm"]
 )
-def test_angle_equilibrium_regularisation_limits_drift(train_fn, tmp_path):
+def test_linear_angle_equilibrium_regularisation_limits_drift(train_fn, tmp_path):
     """A large angle equilibrium weight keeps the equilibria near their initial values."""
     angle_config = ParameterConfig(
         cols=["k1", "k2"],
@@ -1024,7 +1025,7 @@ def test_angle_equilibrium_regularisation_limits_drift(train_fn, tmp_path):
             optimiser="adam" if train_fn is train_adam else "lm",
             n_epochs=20,
             learning_rate=0.01,
-            angle_equilibrium_regularisation=weight,
+            linear_angle_equilibrium_regularisation=weight,
         )
         output_dir = tmp_path / f"weight_{weight}"
         (output_dir / "tensorboard").mkdir(parents=True)

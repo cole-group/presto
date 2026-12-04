@@ -60,6 +60,7 @@ from presto.settings import (
     TorsionMinimisationSettings,
     TorsionSelectionSettings,
 )
+from presto.tests.conftest import SAGE
 from presto.utils.typing import ImplicitSolventModel
 
 
@@ -91,7 +92,7 @@ class TestLoadPrecomputedDataset:
         """Test loading a precomputed dataset."""
         settings = PreComputedDatasetSettings(dataset_paths=sample_dataset)
         mol = Molecule.from_smiles("CCO")
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         device = torch.device("cpu")
 
         result = load_precomputed_dataset(
@@ -117,7 +118,7 @@ class TestLoadPrecomputedDataset:
         """Test FileNotFoundError for non-existent path."""
         settings = PreComputedDatasetSettings(dataset_paths=tmp_path / "nonexistent")
         mol = Molecule.from_smiles("CCO")
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         device = torch.device("cpu")
 
         with pytest.raises(FileNotFoundError, match="Dataset not found"):
@@ -135,7 +136,7 @@ class TestLoadPrecomputedDataset:
 
         settings = PreComputedDatasetSettings(dataset_paths=sample_dataset)
         mol = Molecule.from_smiles("CCO")
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         device = torch.device("cpu")
 
         with pytest.raises(ValueError, match="Output paths must contain exactly"):
@@ -188,7 +189,7 @@ class TestLoadPrecomputedDataset:
         settings = PreComputedDatasetSettings(
             dataset_paths=[dataset_path1, dataset_path2]
         )
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         device = torch.device("cpu")
 
         result = load_precomputed_dataset(
@@ -210,7 +211,7 @@ class TestLoadPrecomputedDataset:
         settings = PreComputedDatasetSettings(dataset_paths=sample_dataset)
         mol1 = Molecule.from_smiles("CCO")
         mol2 = Molecule.from_smiles("CC")
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         device = torch.device("cpu")
 
         with pytest.raises(
@@ -247,7 +248,7 @@ class TestLoadPrecomputedDataset:
         )
         mol1 = Molecule.from_smiles("CCO")
         mol2 = Molecule.from_smiles("CC")
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         device = torch.device("cpu")
 
         with pytest.raises(FileNotFoundError, match=r"Dataset not found.*molecule 1"):
@@ -365,7 +366,7 @@ def test_build_mm_simulation_creates_system_and_simulation():
     """Build mm simulation creates system and simulation."""
     mol = Molecule.from_smiles("C")
     mol.generate_conformers(n_conformers=1)
-    ff = ForceField("openff_unconstrained-2.3.0.offxml")
+    ff = ForceField(SAGE)
     interchange = openff.interchange.Interchange.from_smirnoff(
         ff, Topology.from_molecules(mol)
     )
@@ -1291,7 +1292,7 @@ class TestSampleMmmdIntegration:
         mol = Molecule.from_smiles("CC")  # Ethane - simple molecule
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MMMDSamplingSettings(
             sampling_protocol="mm_md",
@@ -1354,7 +1355,7 @@ class TestSampleMmmdIntegration:
         write_multiconformer_sdf(source, sdf)
 
         mol = Molecule.from_smiles("CCCCCO")
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MMMDSamplingSettings(
             sampling_protocol="mm_md",
@@ -1391,7 +1392,7 @@ class TestSampleMmmdIntegration:
         mol = Molecule.from_smiles("C")  # Methane
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MMMDSamplingSettings(
             sampling_protocol="mm_md",
@@ -1438,7 +1439,7 @@ class TestSampleMlmdIntegration:
         mol = Molecule.from_smiles("C")  # Methane
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MLMDSamplingSettings(
             sampling_protocol="ml_md",
@@ -1483,7 +1484,7 @@ class TestSampleMlmdIntegration:
         mol = Molecule.from_smiles("C")
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MLMDSamplingSettings(
             sampling_protocol="ml_md",
@@ -1530,7 +1531,7 @@ class TestSampleMmmdMetadynamicsIntegration:
         mol = Molecule.from_smiles("CCCC")  # Butane - has rotatable bonds
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MMMDMetadynamicsSamplingSettings(
             sampling_protocol="mm_md_metadynamics",
@@ -1584,7 +1585,7 @@ class TestSampleMmmdMetadynamicsIntegration:
         mol = Molecule.from_smiles("C")  # Methane - no rotatable bonds
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MMMDMetadynamicsSamplingSettings(
             sampling_protocol="mm_md_metadynamics",
@@ -1639,7 +1640,7 @@ class TestSampleMmmdMetadynamicsTorsionMinIntegration:
         mol = Molecule.from_smiles("CCCC")  # Butane
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MMMDMetadynamicsTorsionMinimisationSamplingSettings(
             sampling_protocol="mm_md_metadynamics_torsion_minimisation",
@@ -1703,7 +1704,7 @@ class TestSampleMmmdMetadynamicsTorsionMinIntegration:
         mol = Molecule.from_smiles("C")  # Methane - no rotatable bonds
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         settings_obj = MMMDMetadynamicsTorsionMinimisationSamplingSettings(
             sampling_protocol="mm_md_metadynamics_torsion_minimisation",
@@ -1756,9 +1757,7 @@ class TestSampleMmmdMetadynamicsTorsionMinIntegration:
 
 def _mock_ml_system_factory(mol):
     """Return a factory standing in for the MLP with the MM system for `mol`."""
-    mm_system = ForceField("openff_unconstrained-2.3.0.offxml").create_openmm_system(
-        mol.to_topology()
-    )
+    mm_system = ForceField(SAGE).create_openmm_system(mol.to_topology())
 
     def create_mock_system(*args, **kwargs):
         return openmm.XmlSerializer.clone(mm_system)
@@ -1802,7 +1801,7 @@ class TestSampleMmmdTorsionRestrainedTorsionMinIntegration:
         mol = Molecule.from_smiles("CCCC")  # Butane
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         settings_obj = _torsion_restrained_settings()
         output_paths = _torsion_restrained_output_paths(tmp_path)
 
@@ -1835,7 +1834,7 @@ class TestSampleMmmdTorsionRestrainedTorsionMinIntegration:
         mol = Molecule.from_smiles("CCCC")
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         settings_obj = _torsion_restrained_settings()
         output_paths = _torsion_restrained_output_paths(tmp_path)
         output_paths[OutputType.METADYNAMICS_BIAS] = tmp_path / "bias"
@@ -1850,7 +1849,7 @@ class TestSampleMmmdTorsionRestrainedTorsionMinIntegration:
         mol = Molecule.from_smiles("C")  # Methane
         mol.generate_conformers(n_conformers=1)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         settings_obj = _torsion_restrained_settings()
         output_paths = _torsion_restrained_output_paths(tmp_path)
 
@@ -1886,7 +1885,7 @@ class TestSampleMmmdTorsionRestrainedTorsionMinIntegration:
         sdf_path = tmp_path / "conformers.sdf"
         write_multiconformer_sdf(mol, sdf_path)
 
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
         settings_obj = _torsion_restrained_settings(
             starting_conformers=sdf_path,
             md_torsion_restraint_force_constant=10000.0
@@ -1998,7 +1997,7 @@ class TestIndependentTorsionSelections:
             mock_ml_sys.side_effect = _mock_ml_system_factory(mol)
             return sample_fn(
                 [mol],
-                ForceField("openff_unconstrained-2.3.0.offxml"),
+                ForceField(SAGE),
                 torch.device("cpu"),
                 settings_obj,
                 output_paths,
@@ -2074,7 +2073,7 @@ class TestRunMdExcludesRestraintsFromRecord:
         mol.generate_conformers(n_conformers=1)
 
         interchange = openff.interchange.Interchange.from_smirnoff(
-            ff := ForceField("openff_unconstrained-2.3.0.offxml"),
+            ff := ForceField(SAGE),
             Topology.from_molecules(mol),
         )
         assert ff is not None

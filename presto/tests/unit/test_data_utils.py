@@ -20,6 +20,7 @@ from presto.data_utils import (
     merge_weighted_datasets,
 )
 from presto.settings import OutlierFilterSettings
+from presto.tests.conftest import SAGE
 
 
 class TestCreateWeightedDataset:
@@ -421,7 +422,7 @@ class TestFilterDatasetOutliers:
         """Create ethanol force field and topology for testing."""
         mol = Molecule.from_smiles("CCO")
         mol.generate_conformers(n_conformers=5)
-        ff = ForceField("openff_unconstrained-2.3.0.offxml")
+        ff = ForceField(SAGE)
 
         interchange = openff.interchange.Interchange.from_smirnoff(
             ff, mol.to_topology()
