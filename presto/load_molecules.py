@@ -211,22 +211,47 @@ def find_problematic_functional_groups(
 
 
 def molecule_smiles(molecule: Molecule) -> str:
-    """Return a molecule's canonical isomeric SMILES for user-facing messages."""
+    """Return a molecule's canonical isomeric SMILES.
+
+    Molecules are identical, stereo included, exactly when their SMILES are equal, so
+    this is also used as a molecule's identity. Undefined stereo is its own state.
+    """
     smiles: str = molecule.to_smiles(
-        explicit_hydrogens=False, toolkit_registry=RDKIT_REGISTRY
+        isomeric=True,  # Default
+        explicit_hydrogens=False,  # Keep close to what the user wrote in their input
+        mapped=False,  # Default
+        toolkit_registry=RDKIT_REGISTRY,
     )
     return smiles
-    return molecule.to_smiles(explicit_hydrogens=False, toolkit_registry=RDKIT_REGISTRY)
 
 
-def molecule_graph_key(molecule: Molecule) -> str:
-    """Return a key shared by all molecules with the same graph, ignoring stereo.
+def molecule_graph_smiles(molecule: Molecule) -> str:
+    """Return a molecule's canonical SMILES without stereo.
 
-    Molecules which are isomorphic apart from stereo always give the same key, so
-    molecules can be grouped by key before the slower, stereo-aware isomorphism check.
+    Molecules which differ only in stereo give the same SMILES.
     """
-    key: str = molecule.to_smiles(isomeric=False, toolkit_registry=RDKIT_REGISTRY)
-    return key
+    smiles: str = molecule.to_smiles(
+        isomeric=False,
+        explicit_hydrogens=False,
+        mapped=False,  # Default
+        toolkit_registry=RDKIT_REGISTRY,
+    )
+    return smiles
+
+
+def mapped_smiles(molecule: Molecule) -> str:
+    """Return the mapped SMILES which identifies a molecule and its atom order in data.
+
+    Every dataset entry stores this for its molecule, so data can be paired with the
+    topology of the molecule it was made from.
+    """
+    smiles: str = molecule.to_smiles(
+        isomeric=True,  # Default
+        explicit_hydrogens=True,  # Default
+        mapped=True,
+        toolkit_registry=RDKIT_REGISTRY,
+    )
+    return smiles
 
 
 class MoleculeIndex:
@@ -237,44 +262,26 @@ class MoleculeIndex:
     """
 
     def __init__(self, molecules: Sequence[Molecule]) -> None:
-        """Index ``molecules`` by graph, ignoring stereo."""
+        """Index ``molecules`` by their SMILES, with and without stereo."""
         self.molecules = list(molecules)
-        self._buckets: dict[str, list[int]] = {}
+        self._by_smiles: dict[str, int] = {}
+        self._by_graph: dict[str, list[int]] = {}
         for index, molecule in enumerate(self.molecules):
-            self._buckets.setdefault(molecule_graph_key(molecule), []).append(index)
-
-    def candidates(self, molecule: Molecule) -> list[int]:
-        """Return the indices of molecules with the same graph, ignoring stereo."""
-        return self._buckets.get(molecule_graph_key(molecule), [])
-
-    def find(self, molecule: Molecule) -> list[int]:
-        """Return the indices of molecules identical to ``molecule``, stereo included."""
-        return [
-            index
-            for index in self.candidates(molecule)
-            if Molecule.are_isomorphic(molecule, self.molecules[index])[0]
-        ]
+            self._by_smiles.setdefault(molecule_smiles(molecule), index)
+            self._by_graph.setdefault(molecule_graph_smiles(molecule), []).append(index)
 
     def match(self, molecule: Molecule) -> int:
-        """Return the index of the one molecule identical to ``molecule``.
+        """Return the index of the molecule identical to ``molecule``.
 
         Raises:
         ------
         ValueError
-            If no molecule, or more than one, matches. The message says whether only
-            the stereo differs.
+            If no molecule matches. The message says whether only the stereo differs.
         """
-        matches = self.find(molecule)
-        if len(matches) == 1:
-            return matches[0]
         smiles = molecule_smiles(molecule)
-        if matches:
-            matched = ", ".join(
-                f"{index} ({molecule_smiles(self.molecules[index])})"
-                for index in matches
-            )
-            raise ValueError(f"{smiles} matches more than one molecule: {matched}")
-        candidates = self.candidates(molecule)
+        if smiles in self._by_smiles:
+            return self._by_smiles[smiles]
+        candidates = self._by_graph.get(molecule_graph_smiles(molecule), [])
         if not candidates:
             raise ValueError(f"{smiles} matches no molecule.")
         candidate_lines = "\n".join(
@@ -290,12 +297,9 @@ class MoleculeIndex:
         )
 
 
-def find_duplicate_molecules(molecules: Sequence[Molecule]) -> list[tuple[int, int]]:
-    """Return the pairs ``(i, j)``, ``i < j``, of identical molecules, stereo included."""
-    index = MoleculeIndex(molecules)
-    return [
-        (i, j)
-        for j, molecule in enumerate(index.molecules)
-        for i in index.find(molecule)
-        if i < j
-    ]
+def find_duplicate_molecules(molecules: Sequence[Molecule]) -> list[list[int]]:
+    """Return each group of identical molecules, stereo included, in input order."""
+    groups: dict[str, list[int]] = {}
+    for index, molecule in enumerate(molecules):
+        groups.setdefault(molecule_smiles(molecule), []).append(index)
+    return [group for group in groups.values() if len(group) > 1]

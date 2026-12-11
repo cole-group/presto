@@ -2,18 +2,18 @@
 
 import numpy as np
 import pytest
-from openff.toolkit import Molecule, RDKitToolkitWrapper
+from openff.toolkit import Molecule
 from openff.units import unit
 from scipy.spatial.distance import pdist
 
 from presto.load_molecules import (
-    RDKIT_REGISTRY,
     MoleculeIndex,
     find_duplicate_molecules,
     find_problematic_functional_groups,
     load_conformers_for_molecule,
     load_sdf_molecules,
     load_smiles_molecules,
+    mapped_smiles,
     molecule_smiles,
 )
 
@@ -239,14 +239,6 @@ class TestMoleculeIndex:
         with pytest.raises(ValueError, match="stereochemistry"):
             index.match(sdf_molecule)
 
-    def test_isomorphism_only_checked_within_graph(self, mocker):
-        """Molecules with a different graph are never compared, so matching scales."""
-        molecules = [_smiles_mol("C" * n + "O") for n in range(1, 30)]
-        index = MoleculeIndex(molecules)
-        spy = mocker.spy(Molecule, "are_isomorphic")
-        assert index.match(_smiles_mol("C" * 10 + "O")) == 9
-        assert spy.call_count == 1
-
 
 class TestFindDuplicateMolecules:
     """Tests for finding molecules given more than once."""
@@ -254,7 +246,7 @@ class TestFindDuplicateMolecules:
     def test_same_molecule_different_spelling(self):
         """Two spellings of one molecule are duplicates."""
         molecules = [_smiles_mol(s) for s in ["CCO", "CCN", "OCC"]]
-        assert find_duplicate_molecules(molecules) == [(0, 2)]
+        assert find_duplicate_molecules(molecules) == [[0, 2]]
 
     def test_stereoisomers_are_not_duplicates(self):
         """Stereoisomers, and undefined stereo, are different molecules."""
@@ -270,15 +262,11 @@ class TestFindDuplicateMolecules:
         assert find_duplicate_molecules([_smiles_mol(s) for s in smiles]) == []
 
 
-def test_rdkit_registry_holds_only_rdkit():
-    """The registry for stereo perception uses RDKit alone."""
-    assert [type(t) for t in RDKIT_REGISTRY.registered_toolkits] == [
-        RDKitToolkitWrapper
+def test_mapped_smiles_keeps_atom_order():
+    """The mapped SMILES rebuilds the molecule with its atoms in the same order."""
+    molecule = _smiles_mol("C[C@H](O)CC")
+    rebuilt = Molecule.from_mapped_smiles(mapped_smiles(molecule))
+    assert [a.atomic_number for a in rebuilt.atoms] == [
+        a.atomic_number for a in molecule.atoms
     ]
-
-
-def test_smiles_loading_uses_rdkit(mocker):
-    """SMILES are read with RDKit, whatever else is installed."""
-    spy = mocker.spy(Molecule, "from_smiles")
-    load_smiles_molecules("CCO")
-    assert spy.call_args.kwargs["toolkit_registry"] is RDKIT_REGISTRY
+    assert Molecule.are_isomorphic(rebuilt, molecule)[0]

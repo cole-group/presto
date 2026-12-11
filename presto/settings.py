@@ -258,12 +258,13 @@ class MoleculeInputSettings(_DefaultSettings):
         molecules = self.load()
         duplicates = find_duplicate_molecules(molecules)
         if duplicates:
-            pairs = ", ".join(
-                f"{molecule_smiles(molecules[i])} (molecules {i} and {j})"
-                for i, j in duplicates
+            groups = ", ".join(
+                f"{molecule_smiles(molecules[group[0]])} (molecules "
+                f"{', '.join(str(i) for i in group)})"
+                for group in duplicates
             )
             raise InvalidSettingsError(
-                f"The same molecule is given more than once: {pairs}. Each molecule "
+                f"The same molecule is given more than once: {groups}. Each molecule "
                 "may appear only once, including stereochemistry."
             )
         return self

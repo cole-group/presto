@@ -33,7 +33,11 @@ from .find_torsions import (
     DEFAULT_TORSIONS_TO_INCLUDE_SMARTS,
     get_rot_torsions_by_rot_bond,
 )
-from .load_molecules import RDKIT_REGISTRY, load_conformers_for_molecule
+from .load_molecules import (
+    RDKIT_REGISTRY,
+    load_conformers_for_molecule,
+    mapped_smiles,
+)
 from .metadynamics import Metadynamics
 from .outputs import OutputType, get_mol_path
 from .utils.gpu import cleanup_simulation
@@ -292,12 +296,7 @@ def _run_md(
             simulation.reporters.remove(reporter)
 
     # Return a Dataset with energies relative to the first snapshot
-    smiles = mol.to_smiles(
-        isomeric=True,
-        explicit_hydrogens=True,
-        mapped=True,
-        toolkit_registry=RDKIT_REGISTRY,
-    )
+    smiles = mapped_smiles(mol)
     coords_out = torch.as_tensor(np.array(coords))
     energy_0 = energy[0]
     energy_out = torch.as_tensor(np.array([x - energy_0 for x in energy]))
