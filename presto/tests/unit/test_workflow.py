@@ -63,13 +63,15 @@ class _WorkflowRun(typing.NamedTuple):
     iteration."""
     scatter_calls: list[typing.Any]
     """The calls to ``write_scatter``, in order."""
+    checked: list[tuple[str, str]]
+    """The (dataset, molecule) pairs checked to match, in order."""
 
 
 def _run_workflow(settings):
     """Run the workflow with parameterisation, sampling and training faked.
 
-    Outlier filtering returns each dataset unchanged, and nothing is written but
-    the stage directories.
+    Checking that each dataset matches its molecule and outlier filtering return
+    each dataset unchanged, and nothing is written but the stage directories.
     """
     import torch
 
@@ -88,6 +90,12 @@ def _run_workflow(settings):
             d if process is None else process(i, d)
             for i, d in zip(indices, raw, strict=True)
         ]
+
+    checked = []
+
+    def fake_check(dataset, molecule, description):
+        checked.append((dataset, molecule))
+        return dataset
 
     filtered = []
 
@@ -113,6 +121,7 @@ def _run_workflow(settings):
         patch("presto.workflow.convert_to_smirnoff"),
         patch("presto.workflow.analyse_workflow"),
         patch("presto.workflow.filter_dataset_outliers", side_effect=fake_filter),
+        patch("presto.workflow.match_dataset_to_molecule", side_effect=fake_check),
         patch(
             "presto.workflow.datasets.combine.concatenate_datasets",
             side_effect=lambda parts: f"[{' + '.join(parts)}]",
@@ -126,6 +135,7 @@ def _run_workflow(settings):
         filtered=filtered,
         training_calls=[call.kwargs for call in train_fn.call_args_list],
         scatter_calls=scatter.call_args_list,
+        checked=checked,
     )
 
 
@@ -426,6 +436,17 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
     ]
     assert [p.name for p in run.sample_calls[2]["dataset_output_paths"]] == [
         "energy_and_force_data_mol1"
+    ]
+    # Every dataset is checked against its own molecule, before it is filtered
+    assert run.checked[:3] == [
+        ("test_data/test_dataset_0/mol0", "mol0"),
+        ("test_data/test_dataset_0/mol1", "mol1"),
+        ("test_data/test_dataset_1/mol0", "mol0"),
+    ]
+    assert run.checked[3:6] == [
+        ("training_iteration_1/train_dataset_0/mol1", "mol1"),
+        ("training_iteration_1/train_dataset_1/mol0", "mol0"),
+        ("training_iteration_1/train_dataset_1/mol1", "mol1"),
     ]
     assert run.filtered[:3] == [
         ("training_iteration_1/train_dataset_0/mol1", "top1"),
