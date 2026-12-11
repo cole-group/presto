@@ -30,6 +30,7 @@ from .data_utils import (
     filter_dataset_outliers,
     load_conformer_weights_fn,
 )
+from .load_molecules import molecule_smiles
 from .outputs import (
     DatasetSplit,
     OutputStage,
@@ -221,6 +222,26 @@ def _load_conformer_weights_fns(
     ]
 
 
+def _warn_about_untested_molecules(
+    mols: list[Molecule], test_indices: list[list[int]]
+) -> None:
+    """Warn about the molecules which no testing dataset includes.
+
+    A molecule only needs to be included: test scatter is written for every molecule
+    of a testing dataset, whatever its weight.
+    """
+    tested = {index for indices in test_indices for index in indices}
+    untested = [i for i in range(len(mols)) if i not in tested]
+    if not untested:
+        return
+    lines = "\n".join(f"  - {i}: {molecule_smiles(mols[i])}" for i in untested)
+    logger.warning(
+        "No testing dataset includes these molecules, so they get no test statistics "
+        "or error plots. They are still trained on.\n"
+        f"{lines}"
+    )
+
+
 def get_bespoke_force_field(
     settings: WorkflowSettings, write_settings: bool = True
 ) -> ForceField:
@@ -257,6 +278,9 @@ def get_bespoke_force_field(
 
     train_indices = settings.dataset_molecule_indices(DatasetSplit.TRAIN)
     test_indices = settings.dataset_molecule_indices(DatasetSplit.TEST)
+    _warn_about_untested_molecules(
+        settings.param_settings.openff_molecules, test_indices
+    )
 
     path_manager = settings.get_path_manager()
     # Refuse to run if generated output from an earlier fit is still present.

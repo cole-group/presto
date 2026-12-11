@@ -29,7 +29,7 @@ A dataset without `molecule_input` samples every molecule, as before.
 
 - **Every dataset molecule must be a param molecule.** `param_settings.molecule_input` lists every molecule in the fit, and a dataset's `molecule_input` only selects from it. Each dataset molecule must match one param molecule exactly (see [Stereochemistry](#stereochemistry)). Any SMILES spelling of the same molecule works, for example `OCC` for `CCO`. A dataset can use a different `input_type` from `param_settings`.
 - **The training datasets must cover every molecule.** Each param molecule must be in at least one training dataset with a positive weight. A molecule that is only ever given `molecule_weights` of 0 is not covered. Otherwise `presto` raises an error and lists the missing molecules.
-- **A testing dataset can include any of the molecules.** If no testing dataset includes a molecule, that molecule gets no error plots. Its parameter plots are still made.
+- **A testing dataset can include any of the molecules.** A molecule which no testing dataset includes is still in the training loss and is fitted as usual, but it gets no test statistics or error plots (its parameter plots are still made). `presto` warns about such molecules when the fit starts.
 - **`molecule_weights` and `dataset_paths` follow the dataset's own list.** Give one entry per molecule in the dataset, in the order the dataset loads them. An SDF file adds each of its molecules, in file order.
 - **File names keep the param index.** `*_mol<n>` always means molecule `n` of `param_settings.molecule_input`, in every dataset and plot. A dataset only writes files for its own molecules. In the example above, `training_iteration_1/train_dataset_1/` holds only `*_mol2` files.
 
