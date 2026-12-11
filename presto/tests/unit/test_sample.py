@@ -19,7 +19,9 @@ from presto.data_utils import create_dataset_with_uniform_weights, has_weights
 from presto.find_torsions import (
     DEFAULT_TORSIONS_TO_EXCLUDE_SMARTS,
     DEFAULT_TORSIONS_TO_INCLUDE_SMARTS,
+    get_rot_torsions_by_rot_bond,
 )
+from presto.load_molecules import mapped_smiles
 from presto.outputs import OutputType
 from presto.sample import (
     _SAMPLING_FNS_REGISTRY,
@@ -644,6 +646,25 @@ class TestGetMoleculeFromDataset:
 
         assert isinstance(result, Molecule)
         assert result.n_atoms == mol.n_atoms
+
+    def test_keeps_atom_order(self):
+        """The molecule's atoms, and so its torsions, follow the dataset's order."""
+        mol = Molecule.from_smiles("CC(O)CC", allow_undefined_stereo=True)
+        dataset = create_dataset_with_uniform_weights(
+            smiles=mapped_smiles(mol),
+            coords=torch.zeros(1, mol.n_atoms, 3, dtype=torch.float64),
+            energy=torch.zeros(1, dtype=torch.float64),
+            forces=torch.zeros(1, mol.n_atoms, 3, dtype=torch.float64),
+            energy_weight=1.0,
+            forces_weight=1.0,
+        )
+
+        result = _get_molecule_from_dataset(dataset)
+
+        assert [a.atomic_number for a in result.atoms] == [
+            a.atomic_number for a in mol.atoms
+        ]
+        assert get_rot_torsions_by_rot_bond(result) == get_rot_torsions_by_rot_bond(mol)
 
 
 class TestGetTorsionBiasForces:

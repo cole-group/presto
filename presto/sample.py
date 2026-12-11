@@ -759,7 +759,9 @@ def _get_molecule_from_dataset(
     assert len(dataset) == 1, "Dataset should contain exactly one entry."
     entry = dataset[0]
     smiles = entry["smiles"]
-    return openff.toolkit.Molecule.from_smiles(
+    # The SMILES is mapped, and only from_mapped_smiles orders the atoms by the map,
+    # so atom indices (e.g. of torsions) agree with the dataset's coordinates
+    return openff.toolkit.Molecule.from_mapped_smiles(
         smiles, allow_undefined_stereo=True, toolkit_registry=RDKIT_REGISTRY
     )
 
