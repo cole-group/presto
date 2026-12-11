@@ -1237,18 +1237,22 @@ def _resolve_dataset_molecule_indices(
         if param_index is None:
             param_index = MoleculeIndex(param_mols)
         indices = []
-        for molecule in protocol.molecule_input.load():
+        for i, molecule in enumerate(protocol.molecule_input.load()):
             try:
                 indices.append(param_index.match(molecule))
             except ValueError as exc:
                 raise InvalidSettingsError(
-                    f"{name}[{k}].molecule_input includes a molecule which is not in "
-                    f"param_settings.molecule_input: {exc}"
+                    f"Molecule {i} of {name}[{k}].molecule_input could not be matched "
+                    f"to a molecule in param_settings.molecule_input: {exc}"
                 ) from exc
-        # Exact matching and the duplicate check in MoleculeInputSettings should make
-        # this impossible. A repeated index would sample a molecule twice and
-        # overwrite its outputs.
-        assert len(indices) == len(set(indices)), indices
+        # A repeated index would sample a molecule twice and overwrite its outputs
+        repeated = sorted({index for index in indices if indices.count(index) > 1})
+        assert not repeated, (
+            f"{name}[{k}].molecule_input matched param molecule(s) {repeated} more "
+            f"than once (indices {indices}). This should be impossible: matching is "
+            "exact and MoleculeInputSettings rejects molecules which could be the same "
+            "stereoisomer, so please report it as a bug."
+        )
         indices_by_protocol.append(indices)
     return indices_by_protocol
 
