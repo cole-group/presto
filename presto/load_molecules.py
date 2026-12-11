@@ -7,6 +7,11 @@ from typing import Literal
 from openff.toolkit import Molecule, RDKitToolkitWrapper, ToolkitRegistry
 from openff.units import Quantity
 from rdkit import Chem
+from rdkit.Chem.EnumerateStereoisomers import (
+    EnumerateStereoisomers,
+    GetStereoisomerCount,
+    StereoEnumerationOptions,
+)
 
 from .utils.typing import PathLike
 
@@ -297,9 +302,85 @@ class MoleculeIndex:
         )
 
 
-def find_duplicate_molecules(molecules: Sequence[Molecule]) -> list[list[int]]:
-    """Return each group of identical molecules, stereo included, in input order."""
-    groups: dict[str, list[int]] = {}
+MAX_STEREOISOMERS = 1024
+"""Most stereoisomers enumerated for one molecule when looking for conflicts.
+
+A molecule with more is assumed to conflict with every molecule of the same graph."""
+
+
+def _stereoisomer_smiles(molecule: Molecule) -> set[str] | None:
+    """Return the SMILES of every stereoisomer a molecule could be.
+
+    Only undefined stereo is enumerated, so a molecule with fully defined stereo gives
+    one SMILES. Returns None if there would be more than `MAX_STEREOISOMERS`.
+    """
+    rdkit_molecule = Chem.RemoveHs(molecule.to_rdkit())
+    options = StereoEnumerationOptions(  # type: ignore[no-untyped-call]
+        onlyUnassigned=True,  # Keep the stereo the molecule defines
+        unique=True,
+        tryEmbedding=False,  # Embedding is slow, and only rules out strained isomers
+    )
+    # An upper bound, as it counts some isomers which are not unique
+    count = GetStereoisomerCount(  # type: ignore[no-untyped-call]
+        rdkit_molecule, options=options
+    )
+    if count > MAX_STEREOISOMERS:
+        return None
+    return {
+        Chem.MolToSmiles(isomer)
+        for isomer in EnumerateStereoisomers(  # type: ignore[no-untyped-call]
+            rdkit_molecule, options=options
+        )
+    }
+
+
+def find_conflicting_molecules(molecules: Sequence[Molecule]) -> list[list[int]]:
+    """Return each group of molecules which could be the same stereoisomer.
+
+    Two molecules conflict if some stereoisomer matches both: they are identical,
+    or they have the same graph and agree wherever both define the stereo, but one
+    leaves stereo undefined that the other defines. Stereoisomers which each define
+    their stereo, such as R and S, do not conflict.
+
+    A group holds the molecules connected by conflicts, as conflict is not
+    transitive: ``CC(O)CC`` conflicts with ``C[C@H](O)CC`` and ``C[C@@H](O)CC``,
+    which do not conflict with each other. Groups, and the indices in each, are in
+    input order.
+    """
+    # Union-find over the molecule indices
+    parent = list(range(len(molecules)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(*indices: int) -> None:
+        roots = sorted({find(index) for index in indices})
+        for root in roots[1:]:
+            parent[root] = roots[0]
+
+    by_isomer: dict[str, list[int]] = {}
+    by_graph: dict[str, list[int]] = {}
+    # The graphs of molecules with too many stereoisomers to enumerate
+    unchecked_graphs = []
     for index, molecule in enumerate(molecules):
-        groups.setdefault(molecule_smiles(molecule), []).append(index)
+        graph = molecule_graph_smiles(molecule)
+        by_graph.setdefault(graph, []).append(index)
+        isomers = _stereoisomer_smiles(molecule)
+        if isomers is None:
+            unchecked_graphs.append(graph)
+            continue
+        for isomer in isomers:
+            by_isomer.setdefault(isomer, []).append(index)
+
+    for indices in by_isomer.values():
+        union(*indices)
+    for graph in unchecked_graphs:
+        union(*by_graph[graph])
+
+    groups: dict[int, list[int]] = {}
+    for index in range(len(molecules)):
+        groups.setdefault(find(index), []).append(index)
     return [group for group in groups.values() if len(group) > 1]

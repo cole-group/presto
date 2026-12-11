@@ -35,7 +35,7 @@ from .load_molecules import (
     PROBLEMATIC_FUNCTIONAL_GROUP_WARNINGS,
     MoleculeIndex,
     MoleculeInputType,
-    find_duplicate_molecules,
+    find_conflicting_molecules,
     find_problematic_functional_groups,
     load_conformers_for_molecule,
     molecule_smiles,
@@ -214,8 +214,10 @@ class MoleculeInputSettings(_DefaultSettings):
 
     molecules: list[str] = Field(
         ...,
-        description="The molecule input(s), read according to `input_type`. Each "
-        "molecule may appear only once, including stereochemistry.",
+        description="The molecule input(s), read according to `input_type`. No two "
+        "molecules may be the same stereoisomer: each molecule may appear only once, "
+        "and a molecule with undefined stereochemistry may not be given with one "
+        "which defines it.",
     )
 
     @field_validator("molecules", mode="before")
@@ -242,31 +244,43 @@ class MoleculeInputSettings(_DefaultSettings):
         return normalized
 
     def load(self) -> list[Molecule]:
-        """Load the molecules, in input order (an SDF file adds its molecules in order)."""
+        """Load the molecules, in input order (an SDF file adds its molecules in order).
+
+        Raises:
+        ------
+        InvalidSettingsError
+            If two molecules could be the same stereoisomer. This is checked on every
+            load, as `molecules` can be changed in place without re-validation.
+        """
         loader = MOLECULE_LOADERS[self.input_type]
-        return [
+        molecules = [
             molecule
             for input_value in self.molecules
             for molecule in loader(input_value)
         ]
+        conflicts = find_conflicting_molecules(molecules)
+        if conflicts:
+            groups = "\n".join(
+                "  - "
+                + ", ".join(f"{i}: {molecule_smiles(molecules[i])}" for i in group)
+                for group in conflicts
+            )
+            raise InvalidSettingsError(
+                "These molecules could be the same stereoisomer, so each group may "
+                f"only be given once:\n{groups}\n"
+                "Each molecule may appear only once, and a molecule with undefined "
+                "stereochemistry may not be given with one which defines it: it would "
+                "be sampled as a random mix of stereoisomers, which share bespoke "
+                "parameters. To fit several stereoisomers, define the stereochemistry "
+                "of each. Stereochemistry which OpenFF cannot represent, such as cis "
+                "and trans across a ring, counts as undefined."
+            )
+        return molecules
 
     @model_validator(mode="after")
     def _check_molecules(self) -> Self:
-        """Check the molecules load, and that no molecule is given twice."""
-        # Loading again on every validation is cheap, and avoids stale caches when
-        # `molecules` is mutated in place (which does not trigger re-validation).
-        molecules = self.load()
-        duplicates = find_duplicate_molecules(molecules)
-        if duplicates:
-            groups = ", ".join(
-                f"{molecule_smiles(molecules[group[0]])} (molecules "
-                f"{', '.join(str(i) for i in group)})"
-                for group in duplicates
-            )
-            raise InvalidSettingsError(
-                f"The same molecule is given more than once: {groups}. Each molecule "
-                "may appear only once, including stereochemistry."
-            )
+        """Check the molecules load, and that no two could be the same stereoisomer."""
+        self.load()
         return self
 
 

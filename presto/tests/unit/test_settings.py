@@ -1681,19 +1681,39 @@ class TestMoleculeInputSettings:
 
     def test_same_molecule_different_spelling_rejected(self):
         """Two spellings of one molecule are rejected."""
-        with pytest.raises(ValidationError, match="more than once"):
+        with pytest.raises(ValidationError, match="same stereoisomer"):
             _molecule_input("CCO", "OCC")
 
     def test_stereoisomers_allowed_together(self):
-        """Stereoisomers, and undefined stereo, may be listed together."""
+        """Stereoisomers which each define their stereo may be listed together."""
         molecule_input = _molecule_input(
             "C[C@H](O)CC",
             "C[C@@H](O)CC",
-            "CC(O)CC",
             "C[C@H](O)C(N)CC",
             "C[C@@H](O)C(N)CC",
         )
-        assert len(molecule_input.load()) == 5
+        assert len(molecule_input.load()) == 4
+
+    @pytest.mark.parametrize(
+        "smiles",
+        [
+            pytest.param(["CC(O)CC", "C[C@H](O)CC"], id="undefined-defined"),
+            pytest.param(
+                ["C[C@H](O)C(N)CC", "C[C@H](O)[C@H](N)CC"], id="partly-defined-overlap"
+            ),
+        ],
+    )
+    def test_overlapping_stereo_rejected(self, smiles):
+        """Molecules which could be the same stereoisomer are rejected."""
+        with pytest.raises(ValidationError, match="same stereoisomer"):
+            _molecule_input(*smiles)
+
+    def test_conflict_appended_in_place_rejected_on_load(self):
+        """A conflicting molecule appended in place is rejected when loaded."""
+        molecule_input = _molecule_input("C[C@H](O)CC", "CCN")
+        molecule_input.molecules.append("CC(O)CC")
+        with pytest.raises(InvalidSettingsError, match="same stereoisomer"):
+            molecule_input.load()
 
     def test_invalid_smiles_rejected(self):
         """An invalid SMILES fails when the settings are made."""

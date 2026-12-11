@@ -8,7 +8,7 @@ from scipy.spatial.distance import pdist
 
 from presto.load_molecules import (
     MoleculeIndex,
-    find_duplicate_molecules,
+    find_conflicting_molecules,
     find_problematic_functional_groups,
     load_conformers_for_molecule,
     load_sdf_molecules,
@@ -187,7 +187,6 @@ class TestMoleculeIndex:
             pytest.param(["CC(O)CC"], "CCC(C)O", 0, id="none-none-other-spelling"),
             pytest.param(["C[C@H](O)CC"], "C[C@H](O)CC", 0, id="R-R"),
             pytest.param(["C[C@H](O)CC", "C[C@@H](O)CC"], "C[C@@H](O)CC", 1, id="RS-S"),
-            pytest.param(["C[C@H](O)CC", "CC(O)CC"], "CC(O)CC", 1, id="none-and-R"),
             pytest.param(
                 ["C[C@H](O)C(N)CC", "C[C@@H](O)C(N)CC"],
                 "C[C@@H](O)C(N)CC",
@@ -240,26 +239,59 @@ class TestMoleculeIndex:
             index.match(sdf_molecule)
 
 
-class TestFindDuplicateMolecules:
-    """Tests for finding molecules given more than once."""
+class TestFindConflictingMolecules:
+    """Tests for finding molecules which could be the same stereoisomer."""
+
+    @staticmethod
+    def _conflicts(*smiles: str) -> list[list[int]]:
+        return find_conflicting_molecules([_smiles_mol(s) for s in smiles])
 
     def test_same_molecule_different_spelling(self):
-        """Two spellings of one molecule are duplicates."""
-        molecules = [_smiles_mol(s) for s in ["CCO", "CCN", "OCC"]]
-        assert find_duplicate_molecules(molecules) == [[0, 2]]
+        """Two spellings of one molecule conflict."""
+        assert self._conflicts("CCO", "CCN", "OCC") == [[0, 2]]
 
-    def test_stereoisomers_are_not_duplicates(self):
-        """Stereoisomers, and undefined stereo, are different molecules."""
-        smiles = [
-            "C[C@H](O)CC",
-            "C[C@@H](O)CC",
-            "CC(O)CC",
-            "C/C=C/C",
-            "C/C=C\\C",
-            "C[C@H](O)C(N)CC",
-            "C[C@H](O)[C@H](N)CC",
-        ]
-        assert find_duplicate_molecules([_smiles_mol(s) for s in smiles]) == []
+    def test_defined_stereoisomers_do_not_conflict(self):
+        """Stereoisomers which each define their stereo are different molecules."""
+        assert (
+            self._conflicts(
+                "C[C@H](O)CC",
+                "C[C@@H](O)CC",
+                "C/C=C/C",
+                "C/C=C\\C",
+                "C[C@H](O)[C@H](N)CC",
+                "C[C@H](O)[C@@H](N)CC",
+            )
+            == []
+        )
+
+    def test_partly_defined_stereoisomers_which_differ_do_not_conflict(self):
+        """Molecules which differ at a stereocentre both define do not conflict."""
+        assert self._conflicts("C[C@H](O)C(N)CC", "C[C@@H](O)C(N)CC") == []
+
+    @pytest.mark.parametrize(
+        "smiles",
+        [
+            pytest.param(["CC(O)CC", "C[C@H](O)CC"], id="undefined-defined"),
+            pytest.param(["CC=CC", "C/C=C\\C"], id="undefined-double-bond"),
+            pytest.param(
+                ["C[C@H](O)C(N)CC", "C[C@H](O)[C@H](N)CC"], id="partly-defined-overlap"
+            ),
+        ],
+    )
+    def test_overlapping_stereo_conflicts(self, smiles):
+        """A molecule conflicts with one which defines stereo it leaves undefined."""
+        assert self._conflicts(*smiles) == [[0, 1]]
+
+    def test_conflicts_are_grouped(self):
+        """Molecules connected by conflicts form one group, though R and S agree."""
+        assert self._conflicts(
+            "C[C@H](O)CC", "CCO", "C[C@@H](O)CC", "CC(O)CC", "OCC"
+        ) == [[0, 2, 3], [1, 4]]
+
+    def test_too_many_stereoisomers_conflicts_with_same_graph(self, mocker):
+        """A molecule with too many stereoisomers to check conflicts with its graph."""
+        mocker.patch("presto.load_molecules.MAX_STEREOISOMERS", 1)
+        assert self._conflicts("CC(O)CC", "C[C@H](O)CC", "CCO") == [[0, 1]]
 
 
 def test_mapped_smiles_keeps_atom_order():
