@@ -328,16 +328,16 @@ def compute_dataset_loss_and_grad(
 
 
 def _normalise_dataset_weights(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
 ) -> list[float]:
     """Check there is one weight per dataset and normalise them to sum to one."""
-    if not per_molecule_datasets_by_dataset:
+    if not data_by_dataset:
         raise ValueError("At least one dataset is required to compute the loss")
-    if len(dataset_weights) != len(per_molecule_datasets_by_dataset):
+    if len(dataset_weights) != len(data_by_dataset):
         raise ValueError(
             f"Got {len(dataset_weights)} dataset weights for "
-            f"{len(per_molecule_datasets_by_dataset)} datasets"
+            f"{len(data_by_dataset)} datasets"
         )
     # Normalise first so a single dataset has a weight of exactly 1.0
     total_weight = sum(dataset_weights)
@@ -511,7 +511,7 @@ def compute_angle_equilibrium_loss(
 
 
 def compute_overall_loss_and_grad(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
     trainable: descent.train.Trainable,
     trainable_parameters: torch.Tensor,
@@ -531,8 +531,7 @@ def compute_overall_loss_and_grad(
     regularisation loss is added once.
 
     Args:
-        per_molecule_datasets_by_dataset: One list per dataset, holding
-            that dataset's data for each molecule in order.
+        data_by_dataset: For each dataset, the data for each of its molecules.
         dataset_weights: The weight of each dataset.
         trainable: The trainable object containing the force field.
         trainable_parameters: The parameters to be optimized.
@@ -551,16 +550,14 @@ def compute_overall_loss_and_grad(
     Returns:
         Tuple of (combined LossRecord, DatasetLoss for each dataset, gradient or None)
     """
-    normalised_weights = _normalise_dataset_weights(
-        per_molecule_datasets_by_dataset, dataset_weights
-    )
+    normalised_weights = _normalise_dataset_weights(data_by_dataset, dataset_weights)
 
     dataset_losses = []
     accumulated_gradient = (
         torch.zeros_like(trainable_parameters) if compute_grad else None
     )
     for k, (datasets_list, weight) in enumerate(
-        zip(per_molecule_datasets_by_dataset, normalised_weights, strict=True)
+        zip(data_by_dataset, normalised_weights, strict=True)
     ):
         dataset_loss, gradient = compute_dataset_loss_and_grad(
             datasets_list,
@@ -570,7 +567,7 @@ def compute_overall_loss_and_grad(
             device,
             compute_grad=compute_grad,
             molecule_weights=_molecule_weights_for_dataset(
-                molecule_weights, len(per_molecule_datasets_by_dataset), k
+                molecule_weights, len(data_by_dataset), k
             ),
         )
         dataset_losses.append(dataset_loss)
@@ -680,7 +677,7 @@ def compute_regularisation_loss(
 
 
 def compute_overall_loss_hessian(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
     trainable: descent.train.Trainable,
     trainable_parameters: torch.Tensor,
@@ -697,8 +694,7 @@ def compute_overall_loss_hessian(
     accumulated with the same weights, so only one molecule's graph is held at once.
 
     Args:
-        per_molecule_datasets_by_dataset: One list per dataset, holding
-            that dataset's data for each molecule in order.
+        data_by_dataset: For each dataset, the data for each of its molecules.
         dataset_weights: The weight of each dataset.
         trainable: The trainable object containing the force field.
         trainable_parameters: The parameters to differentiate with respect to.
@@ -716,19 +712,15 @@ def compute_overall_loss_hessian(
     Returns:
         The Hessian with ``shape=(n_parameters, n_parameters)``.
     """
-    normalised_weights = _normalise_dataset_weights(
-        per_molecule_datasets_by_dataset, dataset_weights
-    )
+    normalised_weights = _normalise_dataset_weights(data_by_dataset, dataset_weights)
     x = trainable_parameters.detach()
     hessian = torch.zeros(len(x), len(x), dtype=x.dtype, device=x.device)
 
     for k, (datasets_list, weight) in enumerate(
-        zip(per_molecule_datasets_by_dataset, normalised_weights, strict=True)
+        zip(data_by_dataset, normalised_weights, strict=True)
     ):
         normalised_molecule_weights = _normalise_molecule_weights(
-            _molecule_weights_for_dataset(
-                molecule_weights, len(per_molecule_datasets_by_dataset), k
-            ),
+            _molecule_weights_for_dataset(molecule_weights, len(data_by_dataset), k),
             len(datasets_list),
         )
         for dataset, molecule_weight in zip(
@@ -775,7 +767,7 @@ def compute_overall_loss_hessian(
 
 
 def get_loss_closure_fn(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
     trainable: descent.train.Trainable,
     trainable_parameters: torch.Tensor,
@@ -792,8 +784,7 @@ def get_loss_closure_fn(
     optimizer implementation.
 
     Args:
-        per_molecule_datasets_by_dataset: One list per dataset, holding
-            that dataset's data for each molecule in order.
+        data_by_dataset: For each dataset, the data for each of its molecules.
         dataset_weights: The weight of each dataset.
         trainable: The trainable object containing the force field.
         trainable_parameters: The parameters to be optimized.
@@ -822,7 +813,7 @@ def get_loss_closure_fn(
         hessian = None
         if compute_hessian:
             hessian = compute_overall_loss_hessian(
-                per_molecule_datasets_by_dataset,
+                data_by_dataset,
                 dataset_weights,
                 trainable,
                 x,
@@ -836,7 +827,7 @@ def get_loss_closure_fn(
 
         # Compute loss and gradient
         loss_record, _, gradient = compute_overall_loss_and_grad(
-            per_molecule_datasets_by_dataset,
+            data_by_dataset,
             dataset_weights,
             trainable,
             x,
