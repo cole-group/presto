@@ -1592,6 +1592,42 @@ class TestAddLibraryChargesToForcefield:
         assert mol.n_atoms == 9
         assert len(bespoke) == 6
 
+    @pytest.mark.parametrize(
+        "smiles",
+        [
+            pytest.param(("C[C@H](N)CO", "C[C@@H](N)CO"), id="neutral"),
+            pytest.param(("C[C@H](N)C(=O)[O-]", "C[C@@H](N)C(=O)[O-]"), id="anion"),
+        ],
+    )
+    def test_stereoisomer_charges_averaged_keeping_net_charge(self, smiles):
+        """Stereoisomers share library charges, averaged, and keep their net charge.
+
+        Types ignore stereo, so each charge is averaged over the same atom of both
+        stereoisomers. Each stereoisomer's charges sum to its formal charge, so their
+        average does too.
+        """
+        mols = [openff.toolkit.Molecule.from_smiles(s) for s in smiles]
+        for mol in mols:
+            mol.assign_partial_charges("mmff94")
+        # Give the second stereoisomer different charges with the same sum
+        shift = np.zeros(mols[1].n_atoms)
+        shift[0], shift[1] = 0.05, -0.05
+        charges = mols[1].partial_charges.m_as(unit.elementary_charge) + shift
+        mols[1].partial_charges = charges * unit.elementary_charge
+        ff = openff.toolkit.ForceField(SAGE)
+
+        ff_with_charges = add_library_charges_to_forcefield(mols, ff)
+
+        assigned = [_assigned_charges(ff_with_charges, mol) for mol in mols]
+        for mol, mol_charges in zip(mols, assigned, strict=True):
+            formal = mol.total_charge.m_as(unit.elementary_charge)
+            assert abs(mol_charges.sum() - formal) < 1e-6
+        # Both get the same, averaged, charges
+        assert np.allclose(assigned[0], assigned[1], atol=1e-6)
+        assert not np.allclose(
+            assigned[1], mols[1].partial_charges.m_as(unit.elementary_charge)
+        )
+
     def test_charged_molecule_round_trips(self):
         """An ion reproduces its non-zero net charge."""
         mol = openff.toolkit.Molecule.from_smiles("[NH4+]")
