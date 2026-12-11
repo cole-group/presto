@@ -5,8 +5,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from openff.toolkit import Molecule
 from openmm import unit
 
+from presto.load_molecules import mapped_smiles
 from presto.outputs import WorkflowPathManager, WorkflowStatus
 from presto.settings import (
     MLMDSamplingSettings,
@@ -55,7 +57,8 @@ class _WorkflowRun(typing.NamedTuple):
     """
 
     sample_calls: list[dict[str, typing.Any]]
-    """The keyword arguments of each call to ``sample_ligands``, in order."""
+    """The keyword arguments of each call to ``sample_ligands``, in order, with each
+    molecule replaced by its name (``"mol0"`` or ``"mol1"``)."""
     filtered: list[tuple[str, str]]
     """The (dataset, topology) pairs passed to outlier filtering, in order."""
     training_calls: list[dict[str, typing.Any]]
@@ -79,7 +82,7 @@ def _run_workflow(settings):
 
     def fake_sample_ligands(**kwargs):
         """Name each molecule's dataset after where it would be saved."""
-        sample_calls.append(kwargs)
+        sample_calls.append({**kwargs, "mols": [mol.name for mol in kwargs["mols"]]})
         indices = kwargs["mol_indices"]
         raw = [
             f"{path.parent.parent.name}/{path.parent.name}/mol{i}"
@@ -94,7 +97,7 @@ def _run_workflow(settings):
     checked = []
 
     def fake_check(dataset, molecule, description):
-        checked.append((dataset, molecule))
+        checked.append((dataset, molecule.name))
         return dataset
 
     filtered = []
@@ -110,10 +113,14 @@ def _run_workflow(settings):
         side_effect=lambda **kwargs: (kwargs["trainable_parameters"], trainable)
     )
 
+    mols = [Molecule.from_smiles(smiles) for smiles in ("CCO", "CCC")]
+    for i, mol in enumerate(mols):
+        mol.name = f"mol{i}"
+
     with (
         patch(
             "presto.workflow.parameterise",
-            return_value=(["mol0", "mol1"], MagicMock(), ["top0", "top1"], MagicMock()),
+            return_value=(mols, MagicMock(), ["top0", "top1"], MagicMock()),
         ),
         patch("presto.workflow.Trainable", return_value=trainable),
         patch("presto.workflow.sample_ligands", side_effect=fake_sample_ligands),
@@ -137,6 +144,13 @@ def _run_workflow(settings):
         scatter_calls=scatter.call_args_list,
         checked=checked,
     )
+
+
+_TOPOLOGIES_BY_SMILES = {
+    mapped_smiles(Molecule.from_smiles("CCO")): "top0",
+    mapped_smiles(Molecule.from_smiles("CCC")): "top1",
+}
+"""The topologies ``_run_workflow`` gives training, keyed by mapped SMILES."""
 
 
 def _two_molecule_settings(tmp_path, train_protocols, test_protocols, **kwargs):
@@ -268,7 +282,7 @@ def test_datasets_sampled_in_turn_and_trained_together(
         # None for each dataset, which the loss treats as equal weights
         assert kwargs["molecule_weights"] == [None, None]
         assert kwargs["molecule_weights_test"] == [None, None]
-        assert kwargs["topologies"] == ["top0", "top1"]
+        assert kwargs["topologies"] == _TOPOLOGIES_BY_SMILES
 
     # Scatter for each test dataset and molecule, initially and after each iteration
     scatter_paths = [
@@ -466,13 +480,11 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
         else "training_iteration_2/train_dataset_0/mol1"
     ]
     for kwargs in (first, second):
-        assert kwargs["molecule_indices"] == [[1], [0, 1]]
-        assert kwargs["molecule_indices_test"] == [[0, 1], [0]]
         assert kwargs["datasets_test"] == [
             [f"test_data/test_dataset_0/mol{m}" for m in (0, 1)],
             ["test_data/test_dataset_1/mol0"],
         ]
-        assert kwargs["topologies"] == ["top0", "top1"]
+        assert kwargs["topologies"] == _TOPOLOGIES_BY_SMILES
 
     # Scatter only for the molecules in each test dataset, with their own topology
     initial_scatter = [

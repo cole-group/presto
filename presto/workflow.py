@@ -31,7 +31,7 @@ from .data_utils import (
     load_conformer_weights_fn,
     match_dataset_to_molecule,
 )
-from .load_molecules import molecule_smiles
+from .load_molecules import mapped_smiles, molecule_smiles
 from .outputs import (
     DatasetSplit,
     OutputStage,
@@ -321,6 +321,12 @@ def get_bespoke_force_field(
     off_mols, initial_off_ff, tensor_tops, tensor_ff = parameterise(
         settings.param_settings, device=settings.device_type
     )
+    # Training finds each dataset's topology from the mapped SMILES it stores, which
+    # sampling checks against the dataset's molecule
+    topologies_by_smiles = {
+        mapped_smiles(mol): top for mol, top in zip(off_mols, tensor_tops, strict=True)
+    }
+    assert len(topologies_by_smiles) == len(off_mols), "Molecules must be distinct"
 
     pruned_parameter_configs = {
         p_type: p_config
@@ -480,15 +486,13 @@ def get_bespoke_force_field(
                 trainable_parameters=trainable_parameters,
                 initial_parameters=initial_parameters,
                 trainable=trainable,
-                topologies=tensor_tops,
+                topologies=topologies_by_smiles,
                 datasets=datasets_train,
                 datasets_test=datasets_test,
                 dataset_weights=dataset_weights,
                 dataset_weights_test=dataset_weights_test,
                 molecule_weights=molecule_weights,
                 molecule_weights_test=molecule_weights_test,
-                molecule_indices=train_indices,
-                molecule_indices_test=test_indices,
                 settings=settings.training_settings,
                 output_paths=train_output_paths,
                 device=settings.device,

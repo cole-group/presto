@@ -9,7 +9,6 @@ import datasets.combine
 import descent
 import descent.optim
 import loguru
-import smee
 import tensorboardX
 import torch
 from rich.progress import (
@@ -22,6 +21,7 @@ from rich.progress import (
 
 # from .sample import get_data_MLMD, get_data_MMMD
 from .loss import (
+    TopologiesBySmiles,
     build_angle_equilibrium_restraint,
     compute_overall_loss_and_grad,
     get_loss_closure_fn,
@@ -49,7 +49,7 @@ class TrainingFnArgs(TypedDict):
     trainable_parameters: torch.Tensor
     initial_parameters: torch.Tensor
     trainable: descent.train.Trainable
-    topologies: list[smee.TensorTopology]
+    topologies: TopologiesBySmiles
     datasets: list[list[datasets.Dataset]]
     datasets_test: list[list[datasets.Dataset]]
     dataset_weights: list[float]
@@ -59,8 +59,6 @@ class TrainingFnArgs(TypedDict):
     device: torch.device
     molecule_weights: NotRequired[list[list[float] | None] | None]
     molecule_weights_test: NotRequired[list[list[float] | None] | None]
-    molecule_indices: NotRequired[list[list[int]] | None]
-    molecule_indices_test: NotRequired[list[list[int]] | None]
 
 
 class TrainFn(Protocol):
@@ -83,7 +81,7 @@ def train_levenberg_marquardt(
     trainable_parameters: torch.Tensor,
     initial_parameters: torch.Tensor,
     trainable: descent.train.Trainable,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     datasets: list[list[datasets.Dataset]],
     datasets_test: list[list[datasets.Dataset]],
     dataset_weights: list[float],
@@ -93,8 +91,6 @@ def train_levenberg_marquardt(
     device: torch.device,
     molecule_weights: list[list[float] | None] | None = None,
     molecule_weights_test: list[list[float] | None] | None = None,
-    molecule_indices: list[list[int]] | None = None,
-    molecule_indices_test: list[list[int]] | None = None,
 ) -> tuple[torch.Tensor, descent.train.Trainable]:
     """Iterate the training process using the Levenberg-Marquardt algorithm.
 
@@ -106,8 +102,9 @@ def train_levenberg_marquardt(
         The initial parameters before training.
     trainable : descent.train.Trainable
         The trainable object containing the parameters.
-    topologies : list[smee.TensorTopology]
-        The topologies of the systems.
+    topologies : TopologiesBySmiles
+        The topology of each molecule, keyed by mapped SMILES. Each dataset's
+        topology is found from the SMILES its entries store.
     datasets : list[list[datasets.Dataset]]
         For each training dataset, the dataset for each molecule.
     datasets_test : list[list[datasets.Dataset]]
@@ -129,11 +126,6 @@ def train_levenberg_marquardt(
     molecule_weights_test : list[list[float] | None] | None, optional
         For each test dataset, the weight of each molecule. By default None,
         which weights the molecules equally, as does None for one dataset.
-    molecule_indices : list[list[int]] | None, optional
-        For each training dataset, the index in ``topologies`` of each of its
-        molecules. By default None, meaning every dataset holds every molecule.
-    molecule_indices_test : list[list[int]] | None, optional
-        As ``molecule_indices``, for each test dataset.
 
     Returns:
     -------
@@ -174,7 +166,6 @@ def train_levenberg_marquardt(
         settings.regularisation_target,
         molecule_weights=molecule_weights,
         angle_equilibrium_restraint=angle_equilibrium_restraint,
-        molecule_indices=molecule_indices,
     )
 
     correct_fn = trainable.clamp
@@ -190,8 +181,6 @@ def train_levenberg_marquardt(
         dataset_weights_test=dataset_weights_test,
         molecule_weights=molecule_weights,
         molecule_weights_test=molecule_weights_test,
-        molecule_indices=molecule_indices,
-        molecule_indices_test=molecule_indices_test,
         initial_parameters=initial_parameters,
         regularisation_target=settings.regularisation_target,
         angle_equilibrium_restraint=angle_equilibrium_restraint,
@@ -216,7 +205,7 @@ def train_adam(
     trainable_parameters: torch.Tensor,
     initial_parameters: torch.Tensor,
     trainable: descent.train.Trainable,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     datasets: list[list[datasets.Dataset]],
     datasets_test: list[list[datasets.Dataset]],
     dataset_weights: list[float],
@@ -226,8 +215,6 @@ def train_adam(
     device: torch.device,
     molecule_weights: list[list[float] | None] | None = None,
     molecule_weights_test: list[list[float] | None] | None = None,
-    molecule_indices: list[list[int]] | None = None,
-    molecule_indices_test: list[list[int]] | None = None,
 ) -> tuple[torch.Tensor, descent.train.Trainable]:
     """Iterate the training process using the Adam optimizer.
 
@@ -239,8 +226,9 @@ def train_adam(
         The initial parameters before training.
     trainable : descent.train.Trainable
         The trainable object containing the parameters.
-    topologies : list[smee.TensorTopology]
-        The topologies of the systems.
+    topologies : TopologiesBySmiles
+        The topology of each molecule, keyed by mapped SMILES. Each dataset's
+        topology is found from the SMILES its entries store.
     datasets : list[list[datasets.Dataset]]
         For each training dataset, the dataset for each molecule.
     datasets_test : list[list[datasets.Dataset]]
@@ -262,11 +250,6 @@ def train_adam(
     molecule_weights_test : list[list[float] | None] | None, optional
         For each test dataset, the weight of each molecule. By default None,
         which weights the molecules equally, as does None for one dataset.
-    molecule_indices : list[list[int]] | None, optional
-        For each training dataset, the index in ``topologies`` of each of its
-        molecules. By default None, meaning every dataset holds every molecule.
-    molecule_indices_test : list[list[int]] | None, optional
-        As ``molecule_indices``, for each test dataset.
 
     Returns:
     -------
@@ -326,7 +309,6 @@ def train_adam(
                             device,
                             molecule_weights=molecule_weights,
                             angle_equilibrium_restraint=angle_equilibrium_restraint,
-                            molecule_indices=molecule_indices,
                         )
                     )
 
@@ -350,7 +332,6 @@ def train_adam(
                                 compute_grad=False,
                                 molecule_weights=molecule_weights_test,
                                 angle_equilibrium_restraint=angle_equilibrium_restraint,
-                                molecule_indices=molecule_indices_test,
                             )
                         )
 
@@ -396,7 +377,6 @@ def train_adam(
             compute_grad=False,
             molecule_weights=molecule_weights,
             angle_equilibrium_restraint=angle_equilibrium_restraint,
-            molecule_indices=molecule_indices,
         )
         losses_test, dataset_losses_test, _ = compute_overall_loss_and_grad(
             datasets_test,
@@ -410,7 +390,6 @@ def train_adam(
             compute_grad=False,
             molecule_weights=molecule_weights_test,
             angle_equilibrium_restraint=angle_equilibrium_restraint,
-            molecule_indices=molecule_indices_test,
         )
 
         write_metrics(
