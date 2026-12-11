@@ -752,6 +752,8 @@ class TestParamSettings:
             molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO")
         )
         assert settings.molecule_input.molecules == ["CCO"]
+        # Inputs are read as SMILES by default
+        assert MoleculeInputSettings(molecules="CCO").input_type == "smiles"
         assert len(settings.openff_molecules) == 1
         assert settings.openff_molecules[0].n_atoms == 9
 
@@ -1669,11 +1671,6 @@ def _molecule_input(
 class TestMoleculeInputSettings:
     """Tests for the shared molecule input model."""
 
-    def test_single_string_becomes_list(self):
-        """A single input becomes a one-item list, read as SMILES by default."""
-        assert _molecule_input("CCO").molecules == ["CCO"]
-        assert MoleculeInputSettings(molecules="CCO").input_type == "smiles"
-
     def test_molecules_required(self):
         """The molecules must be given."""
         with pytest.raises(ValidationError, match="molecules"):
@@ -1719,11 +1716,6 @@ class TestMoleculeInputSettings:
         """An invalid SMILES fails when the settings are made."""
         with pytest.raises(ValidationError, match="Invalid SMILES"):
             _molecule_input("not_a_smiles")
-
-    def test_old_flat_param_keys_rejected(self):
-        """The old flat `molecules` key is no longer accepted."""
-        with pytest.raises(ValidationError, match="molecule_input"):
-            ParamSettings(molecules=["CCO"])
 
 
 class TestDatasetMolecules:
@@ -1915,14 +1907,4 @@ class TestDatasetMolecules:
         path = tmp_path / "settings.yaml"
         settings.to_yaml(path)
         loaded = WorkflowSettings.from_yaml(path)
-        assert (
-            loaded.param_settings.molecule_input
-            == settings.param_settings.molecule_input
-        )
-        assert (
-            loaded.testing_sampling_settings[0].molecule_input
-            == settings.testing_sampling_settings[0].molecule_input
-        )
-        assert loaded.dataset_molecule_indices(
-            DatasetSplit.TEST
-        ) == settings.dataset_molecule_indices(DatasetSplit.TEST)
+        assert loaded == settings

@@ -418,7 +418,8 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
     """
     from presto.settings import MoleculeInputSettings
 
-    # Training dataset 0 has propane only (mol1); test dataset 1 has ethanol only
+    # mol0 is ethanol and mol1 propane. Training dataset 0 has propane only, and test
+    # dataset 1 ethanol only (spelled OCC); the other datasets have both.
     settings = _two_molecule_settings(
         tmp_path,
         train_protocols=[
@@ -435,23 +436,28 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
 
     run = _run_workflow(settings)
 
+    # Each protocol samples only its own molecules, in the order the stages run
     assert [call["mol_indices"] for call in run.sample_calls] == [
-        [0, 1],
-        [0],
-        [1],
-        [0, 1],
-        [1],
-        [0, 1],
+        [0, 1],  # test_dataset_0: both
+        [0],  # test_dataset_1: ethanol
+        [1],  # training_iteration_1/train_dataset_0: propane
+        [0, 1],  # training_iteration_1/train_dataset_1: both
+        [1],  # training_iteration_2/train_dataset_0: propane
+        [0, 1],  # training_iteration_2/train_dataset_1: both
     ]
+    # test_dataset_0, test_dataset_1 and training_iteration_1/train_dataset_0
     assert [call["mols"] for call in run.sample_calls[:3]] == [
         ["mol0", "mol1"],
         ["mol0"],
         ["mol1"],
     ]
+    # Output files keep the workflow index: propane is mol1 in train_dataset_0
     assert [p.name for p in run.sample_calls[2]["dataset_output_paths"]] == [
         "energy_and_force_data_mol1"
     ]
-    # Every dataset is checked against its own molecule, before it is filtered
+
+    # Every dataset is checked against its own molecule (test datasets, then the
+    # first training iteration), before it is filtered
     assert run.checked[:3] == [
         ("test_data/test_dataset_0/mol0", "mol0"),
         ("test_data/test_dataset_0/mol1", "mol1"),
@@ -462,12 +468,15 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
         ("training_iteration_1/train_dataset_1/mol0", "mol0"),
         ("training_iteration_1/train_dataset_1/mol1", "mol1"),
     ]
+    # Only training data is filtered, each molecule with its own topology
     assert run.filtered[:3] == [
         ("training_iteration_1/train_dataset_0/mol1", "top1"),
         ("training_iteration_1/train_dataset_1/mol0", "top0"),
         ("training_iteration_1/train_dataset_1/mol1", "top1"),
     ]
 
+    # Training gets each dataset's molecules only: iteration 1, then iteration 2,
+    # where with memory propane's data is joined to its own from iteration 1
     first, second = run.training_calls
     assert first["datasets"] == [
         ["training_iteration_1/train_dataset_0/mol1"],
@@ -479,6 +488,8 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
         if memory
         else "training_iteration_2/train_dataset_0/mol1"
     ]
+    # Every iteration scores the same test data, and finds each dataset's topology
+    # from its SMILES
     for kwargs in (first, second):
         assert kwargs["datasets_test"] == [
             [f"test_data/test_dataset_0/mol{m}" for m in (0, 1)],
@@ -496,6 +507,7 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
         ("initial_statistics/test_dataset_0/energies_and_forces_mol1.hdf5", "top1"),
         ("initial_statistics/test_dataset_1/energies_and_forces_mol0.hdf5", "top0"),
     ]
+    # Three molecule-dataset pairs, for the initial force field and each iteration
     assert len(run.scatter_calls) == 9
 
 
