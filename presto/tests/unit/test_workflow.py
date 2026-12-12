@@ -487,3 +487,26 @@ def test_datasets_with_some_of_the_molecules(tmp_path, memory):
     ]
     # Three molecule-dataset pairs, for the initial force field and each iteration
     assert len(run.scatter_calls) == 9
+
+
+def test_training_coverage_rechecked_against_parameterised_molecules(tmp_path):
+    """A molecule left out of training after validation is rejected before sampling."""
+    from presto._exceptions import InvalidSettingsError
+    from presto.settings import MoleculeInputSettings
+
+    settings = _two_molecule_settings(
+        tmp_path,
+        train_protocols=[
+            MMMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="CCO")),
+            MMMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="CCC")),
+        ],
+        test_protocols=[MLMDSamplingSettings()],
+    )
+    # Changing a protocol's molecules does not rerun the workflow validators, as
+    # changing its input file between validation and the fit would not
+    settings.training_sampling_settings[0].molecule_input = MoleculeInputSettings(
+        molecules="CCC"
+    )
+
+    with pytest.raises(InvalidSettingsError, match=r"(?s)training dataset.*0: CCO"):
+        _run_workflow(settings)

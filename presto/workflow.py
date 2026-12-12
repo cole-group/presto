@@ -39,7 +39,7 @@ from .outputs import (
     WorkflowPathManager,
 )
 from .sampling_coordinator import sample_ligands
-from .settings import SamplingSettings, WorkflowSettings
+from .settings import SamplingSettings, WorkflowSettings, _check_training_coverage
 from .train import _TRAINING_FNS_REGISTRY
 from .utils.typing import TorchDevice
 from .writers import write_scatter
@@ -279,6 +279,11 @@ def get_bespoke_force_field(
     # separate load of the inputs, so the indices always refer to these molecules
     train_indices = settings.dataset_molecule_indices(DatasetSplit.TRAIN, off_mols)
     test_indices = settings.dataset_molecule_indices(DatasetSplit.TEST, off_mols)
+    # Validation checked coverage against an earlier load of the inputs, which may
+    # have changed since, so check it again against the molecules to be sampled
+    _check_training_coverage(
+        off_mols, settings.training_sampling_settings, train_indices
+    )
     # Training finds each dataset's topology from the mapped SMILES it stores, which
     # sampling checks against the dataset's molecule
     topologies_by_smiles = {
