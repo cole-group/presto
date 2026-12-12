@@ -1,5 +1,6 @@
 """Unit tests for settings module."""
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -1787,6 +1788,42 @@ class TestDatasetMolecules:
             ],
         )
         assert settings.dataset_molecule_indices(DatasetSplit.TRAIN) == [[0, 1], [1]]
+
+    @pytest.mark.parametrize(
+        ("test_molecules", "untested"),
+        [
+            pytest.param(None, [], id="all-tested"),
+            pytest.param(("CCN",), ["0: CCO"], id="ethanol-untested"),
+        ],
+    )
+    def test_warns_about_molecules_no_testing_dataset_includes(
+        self, test_molecules, untested
+    ):
+        """Molecules which no testing dataset includes are named in one warning."""
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            self._settings(
+                "CCO",
+                "CCN",
+                testing_sampling_settings=MLMDSamplingSettings(
+                    molecule_input=None
+                    if test_molecules is None
+                    else _molecule_input(*test_molecules)
+                ),
+            )
+
+        messages = [
+            str(w.message)
+            for w in record
+            if "No testing dataset includes" in str(w.message)
+        ]
+        if untested:
+            # Validation may run more than once, but always gives the same warning
+            assert len(set(messages)) == 1
+            assert all(line in messages[0] for line in untested)
+            assert "1: CCN" not in messages[0]
+        else:
+            assert messages == []
 
     def test_molecule_not_in_params_rejected(self):
         """A dataset molecule must be one of the param molecules."""

@@ -1304,6 +1304,27 @@ def _check_training_coverage(
     )
 
 
+def _warn_about_untested_molecules(
+    param_mols: list[Molecule], indices_by_protocol: list[list[int]]
+) -> None:
+    """Warn about the param molecules which no testing dataset includes.
+
+    A molecule only needs to be included: test scatter is written for every molecule
+    of a testing dataset, whatever its weight.
+    """
+    tested = {index for indices in indices_by_protocol for index in indices}
+    untested = [i for i in range(len(param_mols)) if i not in tested]
+    if not untested:
+        return
+    lines = "\n".join(f"  - {i}: {molecule_smiles(param_mols[i])}" for i in untested)
+    warnings.warn(
+        "No testing dataset includes these molecules, so they get no test statistics "
+        f"or error plots. They are still trained on.\n{lines}",
+        UserWarning,
+        stacklevel=2,
+    )
+
+
 class WorkflowSettings(_DefaultSettings):
     """Overall settings for the full fitting workflow."""
 
@@ -1490,7 +1511,8 @@ class WorkflowSettings(_DefaultSettings):
         Checks that each dataset's molecules are param molecules, that the training
         datasets together include every param molecule with a positive weight, that
         molecule weights and pre-computed dataset paths have one entry per molecule,
-        and that starting-conformer SDFs hold every molecule they are used for.
+        and that starting-conformer SDFs hold every molecule they are used for. Warns
+        about molecules which no testing dataset includes.
         """
         param_mols = self.param_settings.openff_molecules
         indices_by_split = {
@@ -1545,6 +1567,7 @@ class WorkflowSettings(_DefaultSettings):
             self.training_sampling_settings,
             indices_by_split[DatasetSplit.TRAIN],
         )
+        _warn_about_untested_molecules(param_mols, indices_by_split[DatasetSplit.TEST])
         return self
 
     @model_validator(mode="after")
