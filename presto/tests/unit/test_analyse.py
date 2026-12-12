@@ -871,6 +871,43 @@ class TestAnalyseWorkflow:
             "parameter_values_mol0.png",
         } <= plots
 
+    def test_molecules_absent_from_a_test_dataset_are_skipped(
+        self, tmp_path: Path
+    ) -> None:
+        """A molecule a test dataset does not include gets no plots or warning for it."""
+        from loguru import logger
+
+        from presto.analyse import analyse_workflow
+        from presto.settings import MoleculeInputSettings
+
+        settings = _copy_example_run(tmp_path)
+        example = settings.param_settings.molecule_input.molecules
+        # Add a molecule which was never sampled, then leave it out of the test data
+        settings.param_settings = settings.param_settings.model_copy(
+            update={
+                "molecule_input": MoleculeInputSettings(molecules=[*example, "CC#N"])
+            }
+        )
+        settings.testing_sampling_settings = [
+            settings.testing_sampling_settings[0].model_copy(
+                update={"molecule_input": MoleculeInputSettings(molecules=example)}
+            )
+        ]
+
+        warnings: list[str] = []
+        sink = logger.add(warnings.append, level="WARNING", format="{message}")
+        try:
+            analyse_workflow(settings)
+        finally:
+            logger.remove(sink)
+
+        assert not [w for w in warnings if "molecule 1" in w]
+        plots = _plot_paths(settings.output_dir)
+        assert "test_dataset_0/error_distributions_mol0.png" in plots
+        assert not [p for p in plots if p.startswith("test_dataset_0/") and "mol1" in p]
+        assert "error_distributions_mol1.png" not in plots
+        assert "parameter_values_mol1.png" in plots
+
 
 def test_pool_errors_concatenates_each_iteration():
     """Pooled errors join every dataset's values, per iteration, and drop scalars."""

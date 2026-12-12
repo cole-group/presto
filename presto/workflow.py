@@ -30,6 +30,7 @@ from .data_utils import (
     filter_dataset_outliers,
     load_conformer_weights_fn,
 )
+from .load_molecules import mapped_smiles
 from .outputs import (
     DatasetSplit,
     OutputStage,
@@ -38,7 +39,7 @@ from .outputs import (
     WorkflowPathManager,
 )
 from .sampling_coordinator import sample_ligands
-from .settings import SamplingSettings, WorkflowSettings
+from .settings import SamplingSettings, WorkflowSettings, _check_training_coverage
 from .train import _TRAINING_FNS_REGISTRY
 from .utils.typing import TorchDevice
 from .writers import write_scatter
@@ -53,6 +54,7 @@ def sample_datasets(
     split: DatasetSplit,
     protocols: list[SamplingSettings],
     mols: list[Molecule],
+    mol_indices: list[list[int]],
     offxml_path: pathlib.Path,
     path_manager: WorkflowPathManager,
     device_type: TorchDevice,
@@ -80,7 +82,11 @@ def sample_datasets(
         with ``protocols[k]``.
 
     mols : list[Molecule]
-        The molecules to sample.
+        Every molecule in the workflow.
+
+    mol_indices : list[list[int]]
+        For each protocol, the indices in ``mols`` of the molecules it samples, in
+        order. The indices also number each molecule's output files.
 
     offxml_path : pathlib.Path
         The force field the sampling workers load.
@@ -95,24 +101,25 @@ def sample_datasets(
         The number of worker processes to sample the molecules with.
 
     process_dataset : Callable[[int, int, datasets.Dataset], datasets.Dataset] | None, optional
-        Applied to each sampled dataset with the dataset index, molecule index and
-        dataset, e.g. to filter outliers or add data from the previous iteration.
+        Applied to each sampled dataset with the dataset index, molecule index (in
+        ``mols``) and dataset, e.g. to filter outliers or add data from the previous iteration.
         By default None, which leaves the datasets unchanged.
 
     Returns:
     -------
     list[list[datasets.Dataset]]
-        One list per dataset, holding that dataset's data for each molecule in
-        order.
+        One list per dataset, holding that dataset's data for each of its molecules,
+        in the order of ``mol_indices``.
     """
     sampled = []
-    for k, protocol in enumerate(protocols):
+    for k, (protocol, indices) in enumerate(zip(protocols, mol_indices, strict=True)):
         logger.info(f"Generating {split.value}_{k} ({protocol.sampling_protocol})")
         dataset_stage = OutputStage(stage.kind, stage.index, split, k)
         path_manager.mk_stage_dir(dataset_stage)
         sampled.append(
             sample_ligands(
-                mols=mols,
+                mols=[mols[i] for i in indices],
+                mol_indices=indices,
                 offxml_path=offxml_path,
                 device_type=device_type,
                 sampling_settings=protocol,
@@ -126,14 +133,12 @@ def sample_datasets(
                     path_manager.get_output_path_for_mol(
                         dataset_stage, OutputType.ENERGIES_AND_FORCES, i
                     )
-                    for i in range(len(mols))
+                    for i in indices
                 ],
                 n_processes=n_processes,
-                process_dataset=(
-                    None
-                    if process_dataset is None
-                    else functools.partial(process_dataset, k)
-                ),
+                process_dataset=None
+                if process_dataset is None
+                else functools.partial(process_dataset, k),
             )
         )
     return sampled
@@ -144,6 +149,7 @@ def write_test_scatter(
     stage: OutputStage,
     label: str,
     datasets_test: list[list[datasets.Dataset]],
+    mol_indices: list[list[int]],
     force_field: smee.TensorForceField,
     topologies: list[smee.TensorTopology],
     path_manager: WorkflowPathManager,
@@ -161,14 +167,17 @@ def write_test_scatter(
         Describes the force field in the logged statistics, e.g. ``"Initial"``.
 
     datasets_test : list[list[datasets.Dataset]]
-        One list per test dataset, holding that dataset's data for each molecule in
-        order.
+        One list per test dataset, holding that dataset's data for each of its
+        molecules.
+
+    mol_indices : list[list[int]]
+        For each test dataset, the indices in ``topologies`` of its molecules.
 
     force_field : smee.TensorForceField
         The force field to predict energies and forces with.
 
     topologies : list[smee.TensorTopology]
-        The topology of each molecule.
+        The topology of every molecule in the workflow.
 
     path_manager : WorkflowPathManager
         Gives the output paths for each dataset.
@@ -176,12 +185,13 @@ def write_test_scatter(
     device : torch.device
         The device to predict on.
     """
-    for k, datasets_for_mols in enumerate(datasets_test):
+    for k, (datasets_for_mols, indices) in enumerate(
+        zip(datasets_test, mol_indices, strict=True)
+    ):
         dataset_stage = OutputStage(stage.kind, stage.index, DatasetSplit.TEST, k)
         path_manager.mk_stage_dir(dataset_stage)
-        for mol_idx, (dataset_test, topology) in enumerate(
-            zip(datasets_for_mols, topologies, strict=True)
-        ):
+        for mol_idx, dataset_test in zip(indices, datasets_for_mols, strict=True):
+            topology = topologies[mol_idx]
             energy_mean, energy_sd, forces_mean, forces_sd = write_scatter(
                 dataset_test,
                 force_field,
@@ -265,6 +275,21 @@ def get_bespoke_force_field(
     off_mols, initial_off_ff, tensor_tops, tensor_ff = parameterise(
         settings.param_settings, device=settings.device_type
     )
+    # Resolve each dataset's molecules against the molecules just parameterised, not a
+    # separate load of the inputs, so the indices always refer to these molecules
+    train_indices = settings.dataset_molecule_indices(DatasetSplit.TRAIN, off_mols)
+    test_indices = settings.dataset_molecule_indices(DatasetSplit.TEST, off_mols)
+    # Validation checked coverage against an earlier load of the inputs, which may
+    # have changed since, so check it again against the molecules to be sampled
+    _check_training_coverage(
+        off_mols, settings.training_sampling_settings, train_indices
+    )
+    # Training finds each dataset's topology from the mapped SMILES it stores, which
+    # sampling checks against the dataset's molecule
+    topologies_by_smiles = {
+        mapped_smiles(mol): top for mol, top in zip(off_mols, tensor_tops, strict=True)
+    }
+    assert len(topologies_by_smiles) == len(off_mols), "Molecules must be distinct"
 
     pruned_parameter_configs = {
         p_type: p_config
@@ -308,6 +333,7 @@ def get_bespoke_force_field(
         split=DatasetSplit.TEST,
         protocols=settings.testing_sampling_settings,
         mols=off_mols,
+        mol_indices=test_indices,
         offxml_path=initial_offxml_path,
         path_manager=path_manager,
         device_type=settings.device_type,
@@ -328,6 +354,7 @@ def get_bespoke_force_field(
         stage=stage,
         label="Initial",
         datasets_test=datasets_test,
+        mol_indices=test_indices,
         force_field=tensor_ff,
         topologies=tensor_tops,
         path_manager=path_manager,
@@ -355,7 +382,9 @@ def get_bespoke_force_field(
         TimeRemainingColumn(),
     )
 
-    previous_datasets = None  # Only None for the first iteration
+    # For each training dataset, the previous iteration's data keyed by molecule index.
+    # Only None for the first iteration.
+    previous_datasets: list[dict[int, datasets.Dataset]] | None = None
 
     def process_training_dataset(
         dataset_idx: int, mol_idx: int, dataset: datasets.Dataset
@@ -403,6 +432,7 @@ def get_bespoke_force_field(
                 split=DatasetSplit.TRAIN,
                 protocols=settings.training_sampling_settings,
                 mols=off_mols,
+                mol_indices=train_indices,
                 offxml_path=sampling_offxml_path,
                 path_manager=path_manager,
                 device_type=settings.device_type,
@@ -419,7 +449,7 @@ def get_bespoke_force_field(
                 trainable_parameters=trainable_parameters,
                 initial_parameters=initial_parameters,
                 trainable=trainable,
-                topologies=tensor_tops,
+                topologies=topologies_by_smiles,
                 datasets=datasets_train,
                 datasets_test=datasets_test,
                 dataset_weights=dataset_weights,
@@ -447,13 +477,20 @@ def get_bespoke_force_field(
                 stage=stage,
                 label=f"Iteration {iteration}",
                 datasets_test=datasets_test,
+                mol_indices=test_indices,
                 force_field=tensor_ff,
                 topologies=tensor_tops,
                 path_manager=path_manager,
                 device=settings.device,
             )
 
-            previous_datasets = datasets_train  # Carry into the next iteration
+            # Carry into the next iteration
+            previous_datasets = [
+                dict(zip(indices, datasets_for_mols, strict=True))
+                for indices, datasets_for_mols in zip(
+                    train_indices, datasets_train, strict=True
+                )
+            ]
 
     # Plot
     analyse_workflow(settings)

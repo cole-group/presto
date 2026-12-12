@@ -876,6 +876,11 @@ def analyse_workflow(workflow_settings: WorkflowSettings) -> None:
     mols = workflow_settings.param_settings.openff_molecules
     train_protocols = workflow_settings.training_sampling_settings
     test_protocols = workflow_settings.testing_sampling_settings
+    # For each dataset, the indices of the molecules it holds
+    mol_indices_by_split = {
+        split: workflow_settings.dataset_molecule_indices(split)
+        for split in (DatasetSplit.TRAIN, DatasetSplit.TEST)
+    }
 
     # Suppress matplotlib categorical units warning by setting logger level
     import logging
@@ -922,6 +927,8 @@ def analyse_workflow(workflow_settings: WorkflowSettings) -> None:
             # Plot the errors on each test dataset, then on all of them pooled
             errors_by_dataset = []
             for k in range(len(test_protocols)):
+                if mol_idx not in mol_indices_by_split[DatasetSplit.TEST][k]:
+                    continue
                 scatter_paths = _existing_paths_for_mol(
                     path_manager,
                     _iteration_stages(path_manager, DatasetSplit.TEST, k),
@@ -969,7 +976,10 @@ def analyse_workflow(workflow_settings: WorkflowSettings) -> None:
                 (DatasetSplit.TRAIN, train_protocols),
             ):
                 for k, protocol in enumerate(protocols):
-                    if not _has_trajectory(protocol):
+                    if (
+                        not _has_trajectory(protocol)
+                        or mol_idx not in mol_indices_by_split[split][k]
+                    ):
                         continue
                     trajectory_stages = (
                         {0: OutputStage(StageKind.TESTING, split=split, dataset=k)}

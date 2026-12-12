@@ -328,7 +328,7 @@ def ethanol_trainable_and_dataset():
         forces_weight=0.1,
     )
 
-    return trainable, trainable_params, initial_params, [dataset], [tensor_top]
+    return trainable, trainable_params, initial_params, [dataset], {smiles: tensor_top}
 
 
 class TestPredictionLossWithWeights:
@@ -441,7 +441,7 @@ class TestPredictionLossWithWeights:
             trainable,
             trainable_params,
             trainable_params.clone(),
-            [tensor_top],
+            {smiles: tensor_top},
             "initial",
             torch.device("cpu"),
             compute_grad=False,
@@ -497,7 +497,7 @@ class TestPredictionLossWithWeights:
             trainable,
             trainable_params,
             trainable_params.clone(),
-            [tensor_top],
+            {smiles: tensor_top},
             "initial",
             torch.device("cpu"),
             compute_grad=False,
@@ -699,12 +699,12 @@ class TestGetLossClosure:
         )
 
         closure = get_loss_closure_fn(
-            per_molecule_datasets_by_dataset=[[dataset]],
+            data_by_dataset=[[dataset]],
             dataset_weights=[1.0],
             trainable=trainable,
             trainable_parameters=params,
             initial_parameters=params.clone(),
-            topologies=[tensor_top],
+            topologies={mol.to_smiles(mapped=True): tensor_top},
             regularisation_target="initial",
         )
 
@@ -736,12 +736,12 @@ class TestGetLossClosure:
         )
 
         closure = get_loss_closure_fn(
-            per_molecule_datasets_by_dataset=[[dataset]],
+            data_by_dataset=[[dataset]],
             dataset_weights=[1.0],
             trainable=trainable,
             trainable_parameters=params,
             initial_parameters=params.clone(),
-            topologies=[tensor_top],
+            topologies={mol.to_smiles(mapped=True): tensor_top},
             regularisation_target="initial",
         )
 
@@ -770,7 +770,7 @@ class TestGetLossClosure:
 
 
 def _explicit_weighted_objective(
-    per_molecule_datasets_by_dataset, weights, trainable, x, initial, topologies, target
+    data_by_dataset, weights, trainable, x, initial, topologies, target
 ):
     """Build the weighted loss from live tensors, so autograd gives a reference gradient.
 
@@ -782,15 +782,14 @@ def _explicit_weighted_objective(
     force_field = trainable.to_force_field(x)
     total_weight = sum(weights)
     energy, forces = 0.0, 0.0
-    for datasets_list, weight in zip(
-        per_molecule_datasets_by_dataset, weights, strict=True
-    ):
+    for datasets_list, weight in zip(data_by_dataset, weights, strict=True):
         mol_energies, mol_forces = [], []
-        for dataset, topology in zip(datasets_list, topologies, strict=True):
+        for dataset in datasets_list:
+            topology = topologies[dataset[0]["smiles"]]
             prediction = predict_with_weights(
                 dataset,
                 force_field,
-                {dataset[0]["smiles"]: topology},
+                topologies,
                 normalize=False,
                 create_graph=True,
             )
@@ -856,8 +855,9 @@ class TwoMoleculeSetup(typing.NamedTuple):
     """The trainable parameters, moved 2% from their initial values."""
     initial: torch.Tensor
     """The initial trainable parameters."""
-    topologies: list[smee.TensorTopology]
-    """The topologies of ethanol (molecule 0) and propylamine (molecule 1)."""
+    topologies: dict[str, smee.TensorTopology]
+    """The topologies of ethanol (molecule 0) and propylamine (molecule 1), keyed by
+    the mapped SMILES their datasets store."""
     datasets: list[list[datasets.Dataset]]
     """``datasets[k][m]`` is dataset k's data for molecule m, as one entry. Datasets
     0, 1 and 2 have 3, 5 and 4 conformers per molecule."""
@@ -880,7 +880,7 @@ def two_molecule_setup() -> TwoMoleculeSetup:
         openff.interchange.Interchange.from_smirnoff(ff, mol.to_topology())
         for mol in mols
     ]
-    tensor_ff, topologies = smee.converters.convert_interchange(interchanges)
+    tensor_ff, tensor_tops = smee.converters.convert_interchange(interchanges)
 
     parameter_configs = {
         "Bonds": ParameterConfig(
@@ -896,10 +896,10 @@ def two_molecule_setup() -> TwoMoleculeSetup:
     initial = trainable.to_values().detach().clone()
     params = initial * 1.02  # Non-zero regularisation and its gradient
 
-    per_molecule_datasets_by_dataset = [
+    data_by_dataset = [
         [
             _synthetic_dataset(mol, tensor_ff, top, n_confs, seed=10 * k + m)
-            for m, (mol, top) in enumerate(zip(mols, topologies, strict=True))
+            for m, (mol, top) in enumerate(zip(mols, tensor_tops, strict=True))
         ]
         for k, n_confs in enumerate((3, 5, 4))
     ]
@@ -907,21 +907,24 @@ def two_molecule_setup() -> TwoMoleculeSetup:
         trainable=trainable,
         params=params,
         initial=initial,
-        topologies=topologies,
-        datasets=per_molecule_datasets_by_dataset,
+        topologies={
+            mol.to_smiles(mapped=True): top
+            for mol, top in zip(mols, tensor_tops, strict=True)
+        },
+        datasets=data_by_dataset,
         mols=mols,
         tensor_ff=tensor_ff,
     )
 
 
 def _run_compute_overall_loss_and_grad(
-    setup, per_molecule_datasets_by_dataset, weights, target="initial", grad=True
+    setup, data_by_dataset, weights, target="initial", grad=True
 ):
     """Call compute_overall_loss_and_grad on the fixture with fresh parameters."""
     trainable, params, initial, topologies, *_ = setup
     x = params.clone().requires_grad_(True)
     return compute_overall_loss_and_grad(
-        per_molecule_datasets_by_dataset,
+        data_by_dataset,
         weights,
         trainable,
         x,
@@ -952,10 +955,8 @@ class TestComputeDatasetLossAndGrad:
 
     def test_matches_autograd_without_regularisation(self, two_molecule_setup):
         """The losses and gradient match autograd of the data loss alone."""
-        trainable, params, initial, topologies, per_molecule_datasets_by_dataset, *_ = (
-            two_molecule_setup
-        )
-        datasets_list = per_molecule_datasets_by_dataset[0]
+        trainable, params, initial, topologies, data_by_dataset, *_ = two_molecule_setup
+        datasets_list = data_by_dataset[0]
         x = params.clone().requires_grad_(True)
         energy, forces, reg = _explicit_weighted_objective(
             [datasets_list], [1.0], trainable, x, initial, topologies, "initial"
@@ -973,12 +974,20 @@ class TestComputeDatasetLossAndGrad:
         assert reg_grad.abs().max() > 0
         assert not torch.allclose(gradient, expected_gradient + reg_grad)
 
-    def test_molecule_count_mismatch_raises(self, two_molecule_setup):
-        """Each dataset must have one entry per molecule."""
-        # Dataset 0's data for ethanol only, with no data for propylamine
+    def test_molecule_weight_count_mismatch_raises(self, two_molecule_setup):
+        """There must be one molecule weight per molecule in the dataset."""
+        trainable, params, _, topologies, *_ = two_molecule_setup
+        # Dataset 0's data for ethanol only, with weights for two molecules
         ethanol_only = two_molecule_setup.datasets[0][:1]
-        with pytest.raises(ValueError):
-            _run_compute_dataset_loss_and_grad(two_molecule_setup, ethanol_only)
+        with pytest.raises(ValueError, match="2 molecule weights for 1 molecules"):
+            compute_dataset_loss_and_grad(
+                ethanol_only,
+                trainable,
+                params.clone().requires_grad_(True),
+                topologies,
+                torch.device("cpu"),
+                molecule_weights=[1.0, 1.0],
+            )
 
 
 class TestComputeOverallLossAndGrad:
@@ -993,10 +1002,8 @@ class TestComputeOverallLossAndGrad:
 
         A lone weight normalises to exactly 1.0, so the results are bitwise equal.
         """
-        trainable, params, initial, _, per_molecule_datasets_by_dataset, *_ = (
-            two_molecule_setup
-        )
-        datasets_list = per_molecule_datasets_by_dataset[0]
+        trainable, params, initial, _, data_by_dataset, *_ = two_molecule_setup
+        datasets_list = data_by_dataset[0]
         data_loss, data_gradient = _run_compute_dataset_loss_and_grad(
             two_molecule_setup, datasets_list
         )
@@ -1027,19 +1034,19 @@ class TestComputeOverallLossAndGrad:
     def test_weighted_combination_of_dataset_losses(self, two_molecule_setup):
         """The combined loss is the normalised weighted sum of each dataset's loss."""
         # Datasets 0 and 1
-        per_molecule_datasets_by_dataset = two_molecule_setup.datasets[:2]
+        data_by_dataset = two_molecule_setup.datasets[:2]
         loss_0, grad_0 = _run_compute_dataset_loss_and_grad(
-            two_molecule_setup, per_molecule_datasets_by_dataset[0]
+            two_molecule_setup, data_by_dataset[0]
         )
         loss_1, grad_1 = _run_compute_dataset_loss_and_grad(
-            two_molecule_setup, per_molecule_datasets_by_dataset[1]
+            two_molecule_setup, data_by_dataset[1]
         )
         # The datasets are distinct, so the weighting is visible
         assert not torch.isclose(loss_0.energy, loss_1.energy)
         assert not torch.isclose(loss_0.forces, loss_1.forces)
 
         record, dataset_losses, gradient = _run_compute_overall_loss_and_grad(
-            two_molecule_setup, per_molecule_datasets_by_dataset, [1.0, 3.0]
+            two_molecule_setup, data_by_dataset, [1.0, 3.0]
         )
 
         assert torch.allclose(
@@ -1068,10 +1075,10 @@ class TestComputeOverallLossAndGrad:
         """Losses and the accumulated gradient match autograd of the explicit sum."""
         trainable, params, initial, topologies, all_datasets, *_ = two_molecule_setup
         # The first dataset for each weight
-        per_molecule_datasets_by_dataset = all_datasets[: len(weights)]
+        data_by_dataset = all_datasets[: len(weights)]
         x = params.clone().requires_grad_(True)
         energy, forces, reg = _explicit_weighted_objective(
-            per_molecule_datasets_by_dataset,
+            data_by_dataset,
             weights,
             trainable,
             x,
@@ -1082,7 +1089,7 @@ class TestComputeOverallLossAndGrad:
         (expected_gradient,) = torch.autograd.grad(energy + forces + reg, x)
 
         record, _, gradient = _run_compute_overall_loss_and_grad(
-            two_molecule_setup, per_molecule_datasets_by_dataset, weights, target
+            two_molecule_setup, data_by_dataset, weights, target
         )
 
         _assert_matches_reference(record, gradient, energy, forces, expected_gradient)
@@ -1183,15 +1190,15 @@ class TestComputeOverallLossAndGrad:
 
     def test_no_grad(self, two_molecule_setup):
         """Without gradients the losses are unchanged and no gradient is returned."""
-        per_molecule_datasets_by_dataset = two_molecule_setup.datasets
+        data_by_dataset = two_molecule_setup.datasets
         weights = [1.0, 3.0, 0.5]
         record, losses, gradient = _run_compute_overall_loss_and_grad(
-            two_molecule_setup, per_molecule_datasets_by_dataset, weights
+            two_molecule_setup, data_by_dataset, weights
         )
         record_no_grad, losses_no_grad, no_gradient = (
             _run_compute_overall_loss_and_grad(
                 two_molecule_setup,
-                per_molecule_datasets_by_dataset,
+                data_by_dataset,
                 weights,
                 grad=False,
             )
@@ -1226,14 +1233,15 @@ class TestComputeOverallLossAndGrad:
         with pytest.raises(ValueError, match="At least one dataset"):
             _run_compute_overall_loss_and_grad(two_molecule_setup, [], [])
 
-    def test_molecule_count_mismatch_raises(self, two_molecule_setup):
-        """Every dataset needs one entry per molecule."""
+    def test_datasets_may_hold_different_molecules(self, two_molecule_setup):
+        """A dataset need not hold every molecule."""
         dataset_0, dataset_1 = two_molecule_setup.datasets[:2]
         # Dataset 1 has data for ethanol only
-        with pytest.raises(ValueError):
-            _run_compute_overall_loss_and_grad(
-                two_molecule_setup, [dataset_0, dataset_1[:1]], [1, 1]
-            )
+        loss, dataset_losses, _ = _run_compute_overall_loss_and_grad(
+            two_molecule_setup, [dataset_0, dataset_1[:1]], [1, 1]
+        )
+        assert len(dataset_losses) == 2
+        assert torch.isfinite(loss.energy)
 
 
 class TestWeightedLossClosure:
@@ -1245,10 +1253,10 @@ class TestWeightedLossClosure:
 
         trainable, params, initial, topologies, all_datasets, *_ = two_molecule_setup
         # Datasets 0 and 1, weighted 1 and 3
-        per_molecule_datasets_by_dataset = all_datasets[:2]
+        data_by_dataset = all_datasets[:2]
         weights = [1.0, 3.0]
         closure = get_loss_closure_fn(
-            per_molecule_datasets_by_dataset=per_molecule_datasets_by_dataset,
+            data_by_dataset=data_by_dataset,
             dataset_weights=weights,
             trainable=trainable,
             trainable_parameters=params,
@@ -1257,7 +1265,7 @@ class TestWeightedLossClosure:
             regularisation_target="initial",
         )
         record, _, gradient = _run_compute_overall_loss_and_grad(
-            two_molecule_setup, per_molecule_datasets_by_dataset, weights
+            two_molecule_setup, data_by_dataset, weights
         )
 
         x = params.clone().requires_grad_(True)
@@ -1302,11 +1310,11 @@ class TestComputeOverallLossHessian:
 
         trainable, params, initial, topologies, all_datasets, *_ = two_molecule_setup
         # The first dataset for each weight
-        per_molecule_datasets_by_dataset = all_datasets[: len(weights)]
+        data_by_dataset = all_datasets[: len(weights)]
 
         def total_loss(x):
             energy, forces, reg = _explicit_weighted_objective(
-                per_molecule_datasets_by_dataset,
+                data_by_dataset,
                 weights,
                 trainable,
                 x,
@@ -1319,7 +1327,7 @@ class TestComputeOverallLossHessian:
         expected = torch.autograd.functional.hessian(total_loss, params.clone())
 
         hessian = compute_overall_loss_hessian(
-            per_molecule_datasets_by_dataset,
+            data_by_dataset,
             weights,
             trainable,
             params,
@@ -1640,7 +1648,7 @@ class TestConformerWeightsInLoss:
             datasets_list,
             trainable,
             x,
-            topologies[: len(datasets_list)],
+            topologies,
             torch.device("cpu"),
             molecule_weights=molecule_weights,
         )
@@ -1655,7 +1663,7 @@ class TestConformerWeightsInLoss:
         energy_ref = predict_with_weights(
             weighted,
             trainable.to_force_field(params),
-            {dataset[0]["smiles"]: topologies[0]},
+            topologies,
             normalize=False,
         ).energy_ref
 
@@ -1741,7 +1749,7 @@ class TestConformerWeightsInLoss:
             trainable,
             params,
             initial,
-            topologies[:1],
+            topologies,
             "initial",
             torch.device("cpu"),
         )
@@ -1883,6 +1891,100 @@ class TestConformerWeightsInLoss:
         assert torch.allclose(mixed.energy, explicit.energy)
         assert torch.allclose(mixed.forces, explicit.forces)
         assert torch.allclose(mixed_gradient, explicit_gradient)
+
+
+class TestTopologiesBySmiles:
+    """Each dataset is scored with the topology of the SMILES it stores."""
+
+    @staticmethod
+    def _loss(setup, data_by_dataset, topologies=None, **kwargs):
+        trainable, params, initial, all_topologies, *_ = setup
+        record, dataset_losses, gradient = compute_overall_loss_and_grad(
+            data_by_dataset,
+            [1.0] * len(data_by_dataset),
+            trainable,
+            params.clone().requires_grad_(True),
+            initial,
+            all_topologies if topologies is None else topologies,
+            "initial",
+            torch.device("cpu"),
+            **kwargs,
+        )
+        return record, dataset_losses, gradient
+
+    def test_subset_matches_zero_weight_for_absent_molecule(self, two_molecule_setup):
+        """A dataset of molecule 1 alone is scored with molecule 1's topology."""
+        all_datasets = two_molecule_setup.datasets
+        # Dataset 0 has both molecules, dataset 1 only propylamine (molecule 1)
+        subset, subset_losses, subset_gradient = self._loss(
+            two_molecule_setup, [all_datasets[0], [all_datasets[1][1]]]
+        )
+        zeroed, zeroed_losses, zeroed_gradient = self._loss(
+            two_molecule_setup,
+            all_datasets[:2],
+            molecule_weights=[None, [0.0, 1.0]],
+        )
+        for field in ("energy", "forces", "regularisation"):
+            assert torch.allclose(getattr(subset, field), getattr(zeroed, field))
+        assert torch.allclose(subset_losses[1].energy, zeroed_losses[1].energy)
+        assert torch.allclose(subset_gradient, zeroed_gradient)
+
+    def test_molecules_in_any_order(self, two_molecule_setup):
+        """A dataset may hold its molecules in any order."""
+        datasets_0 = two_molecule_setup.datasets[0]
+        forward, _, forward_gradient = self._loss(
+            two_molecule_setup, [datasets_0], molecule_weights=[[3.0, 1.0]]
+        )
+        reverse, _, reverse_gradient = self._loss(
+            two_molecule_setup, [datasets_0[::-1]], molecule_weights=[[1.0, 3.0]]
+        )
+        assert torch.allclose(forward.energy, reverse.energy)
+        assert torch.allclose(forward_gradient, reverse_gradient)
+
+    def test_missing_topology_raises(self, two_molecule_setup):
+        """Data for a molecule without a topology is rejected, naming its SMILES."""
+        ethanol = two_molecule_setup.mols[0]
+        topologies = {
+            ethanol.to_smiles(mapped=True): two_molecule_setup.topologies[
+                ethanol.to_smiles(mapped=True)
+            ]
+        }
+        with pytest.raises(ValueError, match="No topology for the molecule"):
+            self._loss(two_molecule_setup, [two_molecule_setup.datasets[0]], topologies)
+
+    def test_hessian_and_closure_use_the_smiles(self, two_molecule_setup):
+        """The Hessian and the LM closure find each dataset's topology too."""
+        from presto.loss import compute_overall_loss_hessian, get_loss_closure_fn
+
+        trainable, params, initial, topologies, all_datasets, *_ = two_molecule_setup
+        subset_args = ([[all_datasets[0][1]]], [1.0], trainable)
+        zeroed_args = (all_datasets[:1], [1.0], trainable)
+
+        subset = compute_overall_loss_hessian(
+            *subset_args, params, initial, topologies, "initial", torch.device("cpu")
+        )
+        zeroed = compute_overall_loss_hessian(
+            *zeroed_args,
+            params,
+            initial,
+            topologies,
+            "initial",
+            torch.device("cpu"),
+            molecule_weights=[[0.0, 1.0]],
+        )
+        tolerance = {"rtol": 1e-5, "atol": 1e-6 * zeroed.abs().max().item()}
+        torch.testing.assert_close(subset, zeroed, **tolerance)
+
+        closure = get_loss_closure_fn(
+            *subset_args, params, initial, topologies, "initial"
+        )
+        x = params.clone().requires_grad_(True)
+        loss, _, hessian = closure(x, compute_gradient=True, compute_hessian=True)
+        record, _, _ = self._loss(two_molecule_setup, [[all_datasets[0][1]]])
+        assert torch.allclose(
+            loss, record.energy + record.forces + record.regularisation
+        )
+        assert torch.equal(hessian, subset)
 
 
 class TestRegularisationNormalisation:
@@ -2219,7 +2321,7 @@ class TestAngleEquilibriumRestraint:
                 *args,
                 x,
                 setup.initial,
-                [setup.topology],
+                {setup.dataset[0]["smiles"]: setup.topology},
                 "initial",
                 torch.device("cpu"),
                 angle_equilibrium_restraint=restraint,
@@ -2228,7 +2330,7 @@ class TestAngleEquilibriumRestraint:
                 *args,
                 setup.params.clone(),
                 setup.initial,
-                [setup.topology],
+                {setup.dataset[0]["smiles"]: setup.topology},
                 "initial",
                 torch.device("cpu"),
                 angle_equilibrium_restraint=restraint,

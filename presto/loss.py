@@ -1,6 +1,7 @@
 """Functionality for computing the loss."""
 
 import typing
+from collections.abc import Mapping
 
 import datasets
 import descent
@@ -140,10 +141,34 @@ def _compute_molecule_energy_force_loss(
     return energy_loss, force_loss
 
 
+TopologiesBySmiles = Mapping[str, smee.TensorTopology]
+"""The topology of each molecule, keyed by its mapped SMILES.
+
+Each dataset entry stores the mapped SMILES of its molecule, so its topology is
+found from the data itself."""
+
+
+def topology_for_smiles(
+    topologies: TopologiesBySmiles, smiles: str
+) -> smee.TensorTopology:
+    """Return the topology of the molecule with the given mapped SMILES.
+
+    Raises:
+        ValueError: If no topology has this SMILES.
+    """
+    try:
+        return topologies[smiles]
+    except KeyError:
+        raise ValueError(
+            f"No topology for the molecule with mapped SMILES {smiles}. Data must "
+            "be for one of the fitted molecules, with its atoms in the same order."
+        ) from None
+
+
 def _compute_molecule_loss(
     force_field: smee.TensorForceField,
     dataset: datasets.Dataset,
-    topology: smee.TensorTopology,
+    topologies: TopologiesBySmiles,
     device: torch.device,
     create_graph: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -152,10 +177,11 @@ def _compute_molecule_loss(
     The losses stay attached to the force field parameters when ``create_graph``
     is True, so they can be differentiated.
     """
+    topology = topology_for_smiles(topologies, dataset[0]["smiles"])
     prediction = predict_with_weights(
         dataset,
         force_field,
-        {dataset[0]["smiles"]: topology},
+        topologies,
         device=device,
         normalize=False,
         create_graph=create_graph,
@@ -166,7 +192,7 @@ def _compute_molecule_loss(
 def _compute_molecule_total_loss_and_grad(
     force_field: smee.TensorForceField,
     dataset: datasets.Dataset,
-    topology: smee.TensorTopology,
+    topologies: TopologiesBySmiles,
     trainable_parameters: torch.Tensor,
     device: torch.device,
     compute_grad: bool = True,
@@ -180,7 +206,7 @@ def _compute_molecule_total_loss_and_grad(
     Args:
         force_field: The force field to use for predictions.
         dataset: Dataset for this molecule.
-        topology: Topology for this molecule.
+        topologies: The topology of each molecule, keyed by mapped SMILES.
         trainable_parameters: Parameters to compute gradients for.
         device: Device for computations.
         compute_grad: Whether to compute gradients (default: True).
@@ -190,7 +216,7 @@ def _compute_molecule_total_loss_and_grad(
     """
     # Only keep the graph if computing gradients
     energy_loss, force_loss = _compute_molecule_loss(
-        force_field, dataset, topology, device, create_graph=compute_grad
+        force_field, dataset, topologies, device, create_graph=compute_grad
     )
 
     # Compute combined loss for this molecule
@@ -226,7 +252,7 @@ def compute_dataset_loss_and_grad(
     datasets_list: list[datasets.Dataset],
     trainable: descent.train.Trainable,
     trainable_parameters: torch.Tensor,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     device: torch.device,
     compute_grad: bool = True,
     molecule_weights: list[float] | None = None,
@@ -242,10 +268,11 @@ def compute_dataset_loss_and_grad(
     a weight of 0 are skipped.
 
     Args:
-        datasets_list: The dataset for each molecule, in the order of ``topologies``.
+        datasets_list: The dataset for each molecule.
         trainable: The trainable object containing the force field.
         trainable_parameters: The parameters to be optimized.
-        topologies: List of topologies of the molecules in the datasets.
+        topologies: The topology of each molecule, keyed by mapped SMILES. Each
+            dataset's topology is found from the SMILES its entries store.
         device: Device for computations.
         compute_grad: Whether to compute gradients (default: True).
         molecule_weights: The weight of each molecule. None (the default) weights
@@ -268,15 +295,13 @@ def compute_dataset_loss_and_grad(
     )
 
     # Process each molecule separately to minimize memory usage
-    for dataset, topology, weight in zip(
-        datasets_list, topologies, normalised_weights, strict=True
-    ):
+    for dataset, weight in zip(datasets_list, normalised_weights, strict=True):
         if weight == 0.0:
             continue
         energy_loss, force_loss, gradient = _compute_molecule_total_loss_and_grad(
             force_field,
             dataset,
-            topology,
+            topologies,
             trainable_parameters,
             device,
             compute_grad=compute_grad,
@@ -303,16 +328,16 @@ def compute_dataset_loss_and_grad(
 
 
 def _normalise_dataset_weights(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
 ) -> list[float]:
     """Check there is one weight per dataset and normalise them to sum to one."""
-    if not per_molecule_datasets_by_dataset:
+    if not data_by_dataset:
         raise ValueError("At least one dataset is required to compute the loss")
-    if len(dataset_weights) != len(per_molecule_datasets_by_dataset):
+    if len(dataset_weights) != len(data_by_dataset):
         raise ValueError(
             f"Got {len(dataset_weights)} dataset weights for "
-            f"{len(per_molecule_datasets_by_dataset)} datasets"
+            f"{len(data_by_dataset)} datasets"
         )
     # Normalise first so a single dataset has a weight of exactly 1.0
     total_weight = sum(dataset_weights)
@@ -486,12 +511,12 @@ def compute_angle_equilibrium_loss(
 
 
 def compute_overall_loss_and_grad(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
     trainable: descent.train.Trainable,
     trainable_parameters: torch.Tensor,
     initial_parameters: torch.Tensor,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     regularisation_target: typing.Literal["initial", "zero"],
     device: torch.device,
     compute_grad: bool = True,
@@ -506,13 +531,13 @@ def compute_overall_loss_and_grad(
     regularisation loss is added once.
 
     Args:
-        per_molecule_datasets_by_dataset: One list per dataset, holding
-            that dataset's data for each molecule in order.
+        data_by_dataset: For each dataset, the data for each of its molecules.
         dataset_weights: The weight of each dataset.
         trainable: The trainable object containing the force field.
         trainable_parameters: The parameters to be optimized.
         initial_parameters: The initial parameters before training.
-        topologies: List of topologies of the molecules in the datasets.
+        topologies: The topology of each molecule, keyed by mapped SMILES. Each
+            dataset's topology is found from the SMILES its entries store.
         regularisation_target: The type of regularisation to apply ('initial' or 'zero').
         device: Device for computations.
         compute_grad: Whether to compute gradients (default: True).
@@ -525,16 +550,14 @@ def compute_overall_loss_and_grad(
     Returns:
         Tuple of (combined LossRecord, DatasetLoss for each dataset, gradient or None)
     """
-    normalised_weights = _normalise_dataset_weights(
-        per_molecule_datasets_by_dataset, dataset_weights
-    )
+    normalised_weights = _normalise_dataset_weights(data_by_dataset, dataset_weights)
 
     dataset_losses = []
     accumulated_gradient = (
         torch.zeros_like(trainable_parameters) if compute_grad else None
     )
     for k, (datasets_list, weight) in enumerate(
-        zip(per_molecule_datasets_by_dataset, normalised_weights, strict=True)
+        zip(data_by_dataset, normalised_weights, strict=True)
     ):
         dataset_loss, gradient = compute_dataset_loss_and_grad(
             datasets_list,
@@ -544,7 +567,7 @@ def compute_overall_loss_and_grad(
             device,
             compute_grad=compute_grad,
             molecule_weights=_molecule_weights_for_dataset(
-                molecule_weights, len(per_molecule_datasets_by_dataset), k
+                molecule_weights, len(data_by_dataset), k
             ),
         )
         dataset_losses.append(dataset_loss)
@@ -654,12 +677,12 @@ def compute_regularisation_loss(
 
 
 def compute_overall_loss_hessian(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
     trainable: descent.train.Trainable,
     trainable_parameters: torch.Tensor,
     initial_parameters: torch.Tensor,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     regularisation_target: typing.Literal["initial", "zero"],
     device: torch.device,
     molecule_weights: list[list[float] | None] | None = None,
@@ -671,13 +694,13 @@ def compute_overall_loss_hessian(
     accumulated with the same weights, so only one molecule's graph is held at once.
 
     Args:
-        per_molecule_datasets_by_dataset: One list per dataset, holding
-            that dataset's data for each molecule in order.
+        data_by_dataset: For each dataset, the data for each of its molecules.
         dataset_weights: The weight of each dataset.
         trainable: The trainable object containing the force field.
         trainable_parameters: The parameters to differentiate with respect to.
         initial_parameters: The initial parameters before training.
-        topologies: List of topologies of the molecules in the datasets.
+        topologies: The topology of each molecule, keyed by mapped SMILES. Each
+            dataset's topology is found from the SMILES its entries store.
         regularisation_target: The type of regularisation to apply ('initial' or 'zero').
         device: Device for computations.
         molecule_weights: For each dataset, the weight of each molecule, or None to
@@ -689,23 +712,19 @@ def compute_overall_loss_hessian(
     Returns:
         The Hessian with ``shape=(n_parameters, n_parameters)``.
     """
-    normalised_weights = _normalise_dataset_weights(
-        per_molecule_datasets_by_dataset, dataset_weights
-    )
+    normalised_weights = _normalise_dataset_weights(data_by_dataset, dataset_weights)
     x = trainable_parameters.detach()
     hessian = torch.zeros(len(x), len(x), dtype=x.dtype, device=x.device)
 
     for k, (datasets_list, weight) in enumerate(
-        zip(per_molecule_datasets_by_dataset, normalised_weights, strict=True)
+        zip(data_by_dataset, normalised_weights, strict=True)
     ):
         normalised_molecule_weights = _normalise_molecule_weights(
-            _molecule_weights_for_dataset(
-                molecule_weights, len(per_molecule_datasets_by_dataset), k
-            ),
+            _molecule_weights_for_dataset(molecule_weights, len(data_by_dataset), k),
             len(datasets_list),
         )
-        for dataset, topology, molecule_weight in zip(
-            datasets_list, topologies, normalised_molecule_weights, strict=True
+        for dataset, molecule_weight in zip(
+            datasets_list, normalised_molecule_weights, strict=True
         ):
             if molecule_weight == 0.0:
                 continue
@@ -713,12 +732,11 @@ def compute_overall_loss_hessian(
             def molecule_loss(
                 _x: torch.Tensor,
                 dataset: datasets.Dataset = dataset,
-                topology: smee.TensorTopology = topology,
             ) -> torch.Tensor:
                 energy_loss, force_loss = _compute_molecule_loss(
                     trainable.to_force_field(_x),
                     dataset,
-                    topology,
+                    topologies,
                     device,
                     create_graph=True,
                 )
@@ -749,12 +767,12 @@ def compute_overall_loss_hessian(
 
 
 def get_loss_closure_fn(
-    per_molecule_datasets_by_dataset: list[list[datasets.Dataset]],
+    data_by_dataset: list[list[datasets.Dataset]],
     dataset_weights: list[float],
     trainable: descent.train.Trainable,
     trainable_parameters: torch.Tensor,
     initial_parameters: torch.Tensor,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     regularisation_target: typing.Literal["initial", "zero"],
     molecule_weights: list[list[float] | None] | None = None,
     angle_equilibrium_restraint: AngleEquilibriumRestraint | None = None,
@@ -766,13 +784,13 @@ def get_loss_closure_fn(
     optimizer implementation.
 
     Args:
-        per_molecule_datasets_by_dataset: One list per dataset, holding
-            that dataset's data for each molecule in order.
+        data_by_dataset: For each dataset, the data for each of its molecules.
         dataset_weights: The weight of each dataset.
         trainable: The trainable object containing the force field.
         trainable_parameters: The parameters to be optimized.
         initial_parameters: The initial parameters before training.
-        topologies: List of topologies of the molecules in the datasets.
+        topologies: The topology of each molecule, keyed by mapped SMILES. Each
+            dataset's topology is found from the SMILES its entries store.
         regularisation_target: Type of regularisation ('initial' or 'zero').
         molecule_weights: For each dataset, the weight of each molecule, or None to
             weight that dataset's molecules equally. None (the default) weights the
@@ -795,7 +813,7 @@ def get_loss_closure_fn(
         hessian = None
         if compute_hessian:
             hessian = compute_overall_loss_hessian(
-                per_molecule_datasets_by_dataset,
+                data_by_dataset,
                 dataset_weights,
                 trainable,
                 x,
@@ -809,7 +827,7 @@ def get_loss_closure_fn(
 
         # Compute loss and gradient
         loss_record, _, gradient = compute_overall_loss_and_grad(
-            per_molecule_datasets_by_dataset,
+            data_by_dataset,
             dataset_weights,
             trainable,
             x,
@@ -838,7 +856,7 @@ def get_loss_closure_fn(
 def predict_with_weights(
     dataset: datasets.Dataset,
     force_field: smee.TensorForceField,
-    topologies: dict[str, smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     reference: typing.Literal["mean", "min", "median"] = "mean",
     normalize: bool = True,
     device: torch.device = _CPU_DEVICE,
@@ -854,7 +872,7 @@ def predict_with_weights(
     Args:
         dataset: The dataset to predict the energies and forces of.
         force_field: The force field to use to predict the energies and forces.
-        topologies: The topologies of the molecules in the dataset.
+        topologies: The topology of each molecule, keyed by mapped SMILES.
         reference: The reference energy to compute the relative energies with respect to.
         normalize: Whether to scale the relative energies and forces.
         device: Device for computations.
@@ -899,7 +917,7 @@ def predict_with_weights(
             .detach()
             .requires_grad_(True)
         )
-        topology = topologies[smiles]
+        topology = topology_for_smiles(topologies, smiles)
 
         energy_pred = smee.compute_energy(topology, force_field, coords)
         forces_pred = -torch.autograd.grad(

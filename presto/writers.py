@@ -15,6 +15,7 @@ import tensorboardX
 import torch
 
 from .loss import (
+    TopologiesBySmiles,
     AngleEquilibriumRestraint,
     DatasetLoss,
     LossRecord,
@@ -105,7 +106,7 @@ def report(
     step_quality: float,
     accept_step: bool,
     trainable: descent.train.Trainable,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     datasets_train: list[list[datasets.Dataset]],
     datasets_test: list[list[datasets.Dataset]],
     dataset_weights: list[float],
@@ -133,7 +134,7 @@ def report(
         step_quality: Quality measure of the step (not used in reporting).
         accept_step: Whether the step was accepted (not used in reporting).
         trainable: The trainable object containing the force field.
-        topologies: List of topologies for all molecules.
+        topologies: The topology of each molecule, keyed by mapped SMILES.
         datasets_train: For each training dataset, the dataset for each molecule.
         datasets_test: For each test dataset, the dataset for each molecule.
         dataset_weights: The weight of each training dataset.

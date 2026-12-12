@@ -88,7 +88,7 @@ The combined error and correlation plots pool the conformers of every test datas
 
 ## Per-molecule outputs
 
-Outputs marked `_mol<n>` are produced once per input molecule. For a single-molecule fit, `<n>` is always `0`. For congeneric series, you get one file per molecule, indexed by position in `param_settings.molecules`.
+Outputs marked `_mol<n>` are produced once per input molecule. For a single-molecule fit, `<n>` is always `0`. For congeneric series, you get one file per molecule, indexed by position in `param_settings.molecule_input.molecules`. A dataset with its own `molecule_input` writes files only for its molecules, keeping these indices.
 
 The full set of per-molecule output types is defined in `presto.outputs.PER_MOLECULE_OUTPUT_TYPES`.
 

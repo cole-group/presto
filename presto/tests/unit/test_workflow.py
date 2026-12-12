@@ -5,8 +5,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from openff.toolkit import Molecule
 from openmm import unit
 
+from presto.load_molecules import mapped_smiles
 from presto.outputs import WorkflowPathManager, WorkflowStatus
 from presto.settings import (
     MLMDSamplingSettings,
@@ -55,7 +57,8 @@ class _WorkflowRun(typing.NamedTuple):
     """
 
     sample_calls: list[dict[str, typing.Any]]
-    """The keyword arguments of each call to ``sample_ligands``, in order."""
+    """The keyword arguments of each call to ``sample_ligands``, in order, with each
+    molecule replaced by its name (``"mol0"`` or ``"mol1"``)."""
     filtered: list[tuple[str, str]]
     """The (dataset, topology) pairs passed to outlier filtering, in order."""
     training_calls: list[dict[str, typing.Any]]
@@ -68,8 +71,8 @@ class _WorkflowRun(typing.NamedTuple):
 def _run_workflow(settings):
     """Run the workflow with parameterisation, sampling and training faked.
 
-    Outlier filtering returns each dataset unchanged, and nothing is written but
-    the stage directories.
+    Outlier filtering returns each dataset unchanged, and nothing is written but the
+    stage directories.
     """
     import torch
 
@@ -77,13 +80,17 @@ def _run_workflow(settings):
 
     def fake_sample_ligands(**kwargs):
         """Name each molecule's dataset after where it would be saved."""
-        sample_calls.append(kwargs)
+        sample_calls.append({**kwargs, "mols": [mol.name for mol in kwargs["mols"]]})
+        indices = kwargs["mol_indices"]
         raw = [
             f"{path.parent.parent.name}/{path.parent.name}/mol{i}"
-            for i, path in enumerate(kwargs["dataset_output_paths"])
+            for i, path in zip(indices, kwargs["dataset_output_paths"], strict=True)
         ]
         process = kwargs["process_dataset"]
-        return [d if process is None else process(i, d) for i, d in enumerate(raw)]
+        return [
+            d if process is None else process(i, d)
+            for i, d in zip(indices, raw, strict=True)
+        ]
 
     filtered = []
 
@@ -98,10 +105,14 @@ def _run_workflow(settings):
         side_effect=lambda **kwargs: (kwargs["trainable_parameters"], trainable)
     )
 
+    mols = [Molecule.from_smiles(smiles) for smiles in ("CCO", "CCC")]
+    for i, mol in enumerate(mols):
+        mol.name = f"mol{i}"
+
     with (
         patch(
             "presto.workflow.parameterise",
-            return_value=(["mol0", "mol1"], MagicMock(), ["top0", "top1"], MagicMock()),
+            return_value=(mols, MagicMock(), ["top0", "top1"], MagicMock()),
         ),
         patch("presto.workflow.Trainable", return_value=trainable),
         patch("presto.workflow.sample_ligands", side_effect=fake_sample_ligands),
@@ -125,14 +136,23 @@ def _run_workflow(settings):
     )
 
 
+_TOPOLOGIES_BY_SMILES = {
+    mapped_smiles(Molecule.from_smiles("CCO")): "top0",
+    mapped_smiles(Molecule.from_smiles("CCC")): "top1",
+}
+"""The topologies ``_run_workflow`` gives training, keyed by mapped SMILES."""
+
+
 def _two_molecule_settings(tmp_path, train_protocols, test_protocols, **kwargs):
     """Settings for ethanol and propane, which ``_run_workflow`` calls mol0 and mol1."""
-    from presto.settings import ParamSettings, WorkflowSettings
+    from presto.settings import MoleculeInputSettings, ParamSettings, WorkflowSettings
 
     return WorkflowSettings(
         output_dir=tmp_path,
         device_type="cpu",
-        param_settings=ParamSettings(molecules=["CCO", "CCC"]),
+        param_settings=ParamSettings(
+            molecule_input=MoleculeInputSettings(molecules=["CCO", "CCC"])
+        ),
         training_sampling_settings=train_protocols,
         testing_sampling_settings=test_protocols,
         **kwargs,
@@ -252,7 +272,7 @@ def test_datasets_sampled_in_turn_and_trained_together(
         # None for each dataset, which the loss treats as equal weights
         assert kwargs["molecule_weights"] == [None, None]
         assert kwargs["molecule_weights_test"] == [None, None]
-        assert kwargs["topologies"] == ["top0", "top1"]
+        assert kwargs["topologies"] == _TOPOLOGIES_BY_SMILES
 
     # Scatter for each test dataset and molecule, initially and after each iteration
     scatter_paths = [
@@ -355,13 +375,15 @@ def test_conformer_weights_applied_after_memory(tmp_path, memory):
 
 def test_bad_conformer_weights_fn_fails_before_any_output(tmp_path):
     """A conformer weights function that cannot be imported fails before output is written."""
-    from presto.settings import ParamSettings, WorkflowSettings
+    from presto.settings import MoleculeInputSettings, ParamSettings, WorkflowSettings
 
     output_dir = tmp_path / "out"
     settings = WorkflowSettings(
         output_dir=output_dir,
         device_type="cpu",
-        param_settings=ParamSettings(molecules=["CCO"]),
+        param_settings=ParamSettings(
+            molecule_input=MoleculeInputSettings(molecules=["CCO"])
+        ),
         training_sampling_settings=[
             MMMDSamplingSettings(conformer_weights_fn="not_a_real_module:weights")
         ],
@@ -375,3 +397,116 @@ def test_bad_conformer_weights_fn_fails_before_any_output(tmp_path):
 
     parameterise.assert_not_called()
     assert not output_dir.exists() or not any(output_dir.iterdir())
+
+
+@pytest.mark.parametrize("memory", [True, False], ids=["memory", "no-memory"])
+def test_datasets_with_some_of_the_molecules(tmp_path, memory):
+    """Datasets with their own molecules sample, filter and score only those.
+
+    Each molecule keeps its workflow index in file names and topologies, and memory
+    pairs each molecule's data with its own data from the previous iteration.
+    """
+    from presto.settings import MoleculeInputSettings
+
+    # mol0 is ethanol and mol1 propane. Training dataset 0 has propane only, and test
+    # dataset 1 ethanol only (spelled OCC); the other datasets have both.
+    settings = _two_molecule_settings(
+        tmp_path,
+        train_protocols=[
+            MMMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="CCC")),
+            MMMDSamplingSettings(),
+        ],
+        test_protocols=[
+            MLMDSamplingSettings(),
+            MLMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="OCC")),
+        ],
+        n_iterations=2,
+        memory=memory,
+    )
+
+    run = _run_workflow(settings)
+
+    # Each protocol samples only its own molecules, in the order the stages run
+    assert [call["mol_indices"] for call in run.sample_calls] == [
+        [0, 1],  # test_dataset_0: both
+        [0],  # test_dataset_1: ethanol
+        [1],  # training_iteration_1/train_dataset_0: propane
+        [0, 1],  # training_iteration_1/train_dataset_1: both
+        [1],  # training_iteration_2/train_dataset_0: propane
+        [0, 1],  # training_iteration_2/train_dataset_1: both
+    ]
+    # test_dataset_0, test_dataset_1 and training_iteration_1/train_dataset_0
+    assert [call["mols"] for call in run.sample_calls[:3]] == [
+        ["mol0", "mol1"],
+        ["mol0"],
+        ["mol1"],
+    ]
+    # Output files keep the workflow index: propane is mol1 in train_dataset_0
+    assert [p.name for p in run.sample_calls[2]["dataset_output_paths"]] == [
+        "energy_and_force_data_mol1"
+    ]
+
+    # Only training data is filtered, each molecule with its own topology
+    assert run.filtered[:3] == [
+        ("training_iteration_1/train_dataset_0/mol1", "top1"),
+        ("training_iteration_1/train_dataset_1/mol0", "top0"),
+        ("training_iteration_1/train_dataset_1/mol1", "top1"),
+    ]
+
+    # Training gets each dataset's molecules only: iteration 1, then iteration 2,
+    # where with memory propane's data is joined to its own from iteration 1
+    first, second = run.training_calls
+    assert first["datasets"] == [
+        ["training_iteration_1/train_dataset_0/mol1"],
+        [f"training_iteration_1/train_dataset_1/mol{m}" for m in (0, 1)],
+    ]
+    assert second["datasets"][0] == [
+        "[training_iteration_1/train_dataset_0/mol1 + "
+        "training_iteration_2/train_dataset_0/mol1]"
+        if memory
+        else "training_iteration_2/train_dataset_0/mol1"
+    ]
+    # Every iteration scores the same test data, and finds each dataset's topology
+    # from its SMILES
+    for kwargs in (first, second):
+        assert kwargs["datasets_test"] == [
+            [f"test_data/test_dataset_0/mol{m}" for m in (0, 1)],
+            ["test_data/test_dataset_1/mol0"],
+        ]
+        assert kwargs["topologies"] == _TOPOLOGIES_BY_SMILES
+
+    # Scatter only for the molecules in each test dataset, with their own topology
+    initial_scatter = [
+        (Path(call.args[4]).relative_to(tmp_path).as_posix(), call.args[2])
+        for call in run.scatter_calls[:3]
+    ]
+    assert initial_scatter == [
+        ("initial_statistics/test_dataset_0/energies_and_forces_mol0.hdf5", "top0"),
+        ("initial_statistics/test_dataset_0/energies_and_forces_mol1.hdf5", "top1"),
+        ("initial_statistics/test_dataset_1/energies_and_forces_mol0.hdf5", "top0"),
+    ]
+    # Three molecule-dataset pairs, for the initial force field and each iteration
+    assert len(run.scatter_calls) == 9
+
+
+def test_training_coverage_rechecked_against_parameterised_molecules(tmp_path):
+    """A molecule left out of training after validation is rejected before sampling."""
+    from presto._exceptions import InvalidSettingsError
+    from presto.settings import MoleculeInputSettings
+
+    settings = _two_molecule_settings(
+        tmp_path,
+        train_protocols=[
+            MMMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="CCO")),
+            MMMDSamplingSettings(molecule_input=MoleculeInputSettings(molecules="CCC")),
+        ],
+        test_protocols=[MLMDSamplingSettings()],
+    )
+    # Changing a protocol's molecules does not rerun the workflow validators, as
+    # changing its input file between validation and the fit would not
+    settings.training_sampling_settings[0].molecule_input = MoleculeInputSettings(
+        molecules="CCC"
+    )
+
+    with pytest.raises(InvalidSettingsError, match=r"(?s)training dataset.*0: CCO"):
+        _run_workflow(settings)

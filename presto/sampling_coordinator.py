@@ -121,12 +121,23 @@ def sample_ligands(
     dataset_output_paths: list[Path],
     n_processes: int,
     process_dataset: Callable[[int, datasets.Dataset], datasets.Dataset] | None = None,
+    mol_indices: list[int] | None = None,
 ) -> list[datasets.Dataset]:
     """Sample every ligand, process it in the parent, and save it.
 
     Generated sampling is an internal, non-resumable workflow operation: the
     workflow rejects non-clean output before calling it, so destinations are absent.
+
+    ``mol_indices`` gives each molecule's index in the workflow, which names its side
+    outputs and log messages and is passed to ``process_dataset``. None (the default)
+    numbers the molecules from 0. The datasets are returned in the order of ``mols``.
     """
+    if mol_indices is None:
+        mol_indices = list(range(len(mols)))
+    if len(mol_indices) != len(mols):
+        raise ValueError(
+            f"Got {len(mol_indices)} molecule indices for {len(mols)} molecules"
+        )
     precomputed = isinstance(sampling_settings, PreComputedDatasetSettings)
     if precomputed:
         raw = _SAMPLING_FNS_REGISTRY[type(sampling_settings)](
@@ -144,11 +155,12 @@ def sample_ligands(
             sampling_settings=sampling_settings,
             output_paths=output_paths,
             n_processes=n_processes,
+            mol_indices=mol_indices,
         )
 
     results = [
         dataset if process_dataset is None else process_dataset(mol_idx, dataset)
-        for mol_idx, dataset in enumerate(raw)
+        for mol_idx, dataset in zip(mol_indices, raw, strict=True)
     ]
     if not precomputed:
         for dataset, path in zip(results, dataset_output_paths, strict=True):
@@ -198,8 +210,12 @@ def _sample_every_ligand(
     sampling_settings: SamplingSettings,
     output_paths: dict[OutputType, Path],
     n_processes: int,
+    mol_indices: list[int],
 ) -> list[datasets.Dataset]:
-    """Sample every molecule, reporting all per-ligand failures together."""
+    """Sample every molecule, reporting all per-ligand failures together.
+
+    Logs, failures and side outputs are keyed by ``mol_indices``.
+    """
     workers = max(1, min(n_processes, len(mols)))
 
     # Each worker claims one GPU at start-up and keeps it, so oversubscribing a GPU
@@ -215,7 +231,7 @@ def _sample_every_ligand(
             sampling_settings,
             output_paths,
         )
-        for mol_idx, mol in enumerate(mols)
+        for mol_idx, mol in zip(mol_indices, mols, strict=True)
     ]
 
     sampled: dict[int, datasets.Dataset] = {}
@@ -224,7 +240,7 @@ def _sample_every_ligand(
 
     if workers == 1:
         for mol_idx, args in _track_ligands(
-            enumerate(worker_args), total=len(worker_args)
+            zip(mol_indices, worker_args, strict=True), total=len(worker_args)
         ):
             try:
                 sampled[mol_idx], worker_logs[mol_idx] = _sample_worker(*args)
@@ -260,7 +276,7 @@ def _sample_every_ligand(
         ) as executor:
             futures = {
                 executor.submit(_sample_worker, *args): mol_idx
-                for mol_idx, args in enumerate(worker_args)
+                for mol_idx, args in zip(mol_indices, worker_args, strict=True)
             }
             for future in _track_ligands(as_completed(futures), total=len(futures)):
                 try:
@@ -281,4 +297,4 @@ def _sample_every_ligand(
         raise RuntimeError(
             f"Sampling failed for {len(failures)} ligand(s): {details}"
         ) from failures[min(failures)]
-    return [sampled[mol_idx] for mol_idx in range(len(mols))]
+    return [sampled[mol_idx] for mol_idx in mol_indices]

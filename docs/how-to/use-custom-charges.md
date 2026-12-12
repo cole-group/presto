@@ -53,6 +53,7 @@ The library charges reproduce your input charges and always keep the molecule ne
 - One library charge is generated per atom, using a whole-molecule SMARTS with a single tagged atom (the non-tagged hydrogens are merged onto their heavy atoms, which keeps SMARTS matching fast).
 - Because each pattern spans the whole molecule, it only matches that atom's symmetry class, so every atom is covered exactly once.
 - Symmetry-equivalent atoms collapse onto one library charge whose value is the **mean** of their input charges. Averaging both symmetrises equivalent atoms and preserves the total charge exactly.
+- Stereochemistry is ignored, so stereoisomers share their library charges. If you pass stereoisomers with different charges for the same atom, each charge is averaged over them (each molecule still keeps its net charge), and `presto` warns, naming the molecules and the largest difference.
 
 A whole-molecule SMARTS is used (rather than a smaller `max_extend_distance`) to ensure that charges are only applied to the molecule they were derived for: a `LibraryCharges` handler is only applied if it covers every atom of the molecule, and the assigned charges must sum to the formal charge. Whole-molecule patterns guarantee both.
 
@@ -62,9 +63,10 @@ Point `initial_force_field` at the `.offxml` you wrote:
 
 ```yaml
 param_settings:
-    molecule_input_type: smiles
-    molecules:
-        - CCO
+    molecule_input:
+        input_type: smiles
+        molecules:
+            - CCO
     initial_force_field: custom_charges.offxml
 ```
 
