@@ -416,6 +416,48 @@ def add_types_to_forcefield(
     return ff_copy
 
 
+CHARGE_AVERAGING_TOLERANCE = 1e-3
+"""Largest difference, in e, between molecules' charges for an atom which is averaged
+without a warning."""
+
+
+def _warn_about_charges_averaged_across_molecules(
+    mols: list[openff.toolkit.Molecule],
+    charges_by_smarts_and_mol: Mapping[str, Mapping[int, list[float]]],
+) -> None:
+    """Warn if molecules sharing a library charge SMARTS have different charges for it.
+
+    Only molecules with the same graph (e.g. stereoisomers) share a SMARTS, as it spans
+    the whole molecule. Each molecule's charges for a SMARTS are averaged first, so the
+    usual averaging over symmetry-equivalent atoms of one molecule gives no warning.
+    """
+    largest_differences: dict[tuple[int, ...], float] = {}
+    for charges_by_mol in charges_by_smarts_and_mol.values():
+        if len(charges_by_mol) < 2:
+            continue
+        means = [sum(c) / len(c) for c in charges_by_mol.values()]
+        difference = max(means) - min(means)
+        if difference <= CHARGE_AVERAGING_TOLERANCE:
+            continue
+        key = tuple(sorted(charges_by_mol))
+        largest_differences[key] = max(largest_differences.get(key, 0.0), difference)
+
+    if not largest_differences:
+        return
+    lines = "\n".join(
+        f"  - {', '.join(molecule_smiles(mols[i]) for i in indices)} "
+        f"(largest difference {difference:.4f} e)"
+        for indices, difference in largest_differences.items()
+    )
+    warnings.warn(
+        "Library charges ignore stereochemistry, so these molecules share library "
+        "charges. They have different partial charges for the same atoms, so the "
+        f"charges were averaged over the molecules:\n{lines}",
+        UserWarning,
+        stacklevel=3,
+    )
+
+
 def add_library_charges_to_forcefield(
     mols: openff.toolkit.Molecule | list[openff.toolkit.Molecule],
     force_field: openff.toolkit.ForceField,
@@ -428,6 +470,10 @@ def add_library_charges_to_forcefield(
     of the partial charges of all atoms that produce it (i.e. symmetry-equivalent
     atoms), which both symmetrises equivalent atoms and preserves the total molecular
     charge exactly.
+
+    Stereo is ignored, so stereoisomers share their library charges. If they were given
+    different charges for the same atom, those charges are averaged too, and a warning
+    names the molecules affected.
 
     Because the SMARTS spans the whole molecule, each one only matches its own
     symmetry class, so every atom is covered by exactly one library charge and the net
@@ -488,13 +534,21 @@ def add_library_charges_to_forcefield(
     # produces it (across all molecules) so they can be averaged. The dict preserves
     # insertion order, giving deterministic parameter ordering.
     charges_by_smarts: dict[str, list[float]] = defaultdict(list)
+    # The same charges, split by the molecule they come from
+    charges_by_smarts_and_mol: dict[str, dict[int, list[float]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
 
-    for mol, charges in zip(mols_for_typing, charges_per_mol, strict=True):
+    for mol_index, (mol, charges) in enumerate(
+        zip(mols_for_typing, charges_per_mol, strict=True)
+    ):
         for atom_index in range(mol.n_atoms):
             smarts = _create_smarts(mol, (atom_index,), max_extend_distance=-1)
-            charges_by_smarts[smarts].append(
-                float(charges[atom_index].m_as(unit.elementary_charge))
-            )
+            charge = float(charges[atom_index].m_as(unit.elementary_charge))
+            charges_by_smarts[smarts].append(charge)
+            charges_by_smarts_and_mol[smarts][mol_index].append(charge)
+
+    _warn_about_charges_averaged_across_molecules(mols, charges_by_smarts_and_mol)
 
     logger.info(
         f"Generated {len(charges_by_smarts)} bespoke library charge SMARTS patterns "

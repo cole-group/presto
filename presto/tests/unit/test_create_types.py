@@ -19,6 +19,7 @@ from presto.create_types import (
     add_library_charges_to_forcefield,
     add_types_to_forcefield,
 )
+from presto.load_molecules import molecule_smiles
 from presto.settings import TypeGenerationSettings
 from presto.tests.conftest import SAGE
 
@@ -1616,7 +1617,15 @@ class TestAddLibraryChargesToForcefield:
         mols[1].partial_charges = charges * unit.elementary_charge
         ff = openff.toolkit.ForceField(SAGE)
 
-        ff_with_charges = add_library_charges_to_forcefield(mols, ff)
+        with pytest.warns(UserWarning, match="charges were averaged") as record:
+            ff_with_charges = add_library_charges_to_forcefield(mols, ff)
+
+        # The warning names both stereoisomers and the largest difference
+        (message,) = [
+            str(w.message) for w in record if "charges were averaged" in str(w.message)
+        ]
+        assert all(molecule_smiles(mol) in message for mol in mols)
+        assert "largest difference 0.0500 e" in message
 
         assigned = [_assigned_charges(ff_with_charges, mol) for mol in mols]
         for mol, mol_charges in zip(mols, assigned, strict=True):
@@ -1627,6 +1636,33 @@ class TestAddLibraryChargesToForcefield:
         assert not np.allclose(
             assigned[1], mols[1].partial_charges.m_as(unit.elementary_charge)
         )
+
+    @pytest.mark.parametrize(
+        "smiles",
+        [
+            pytest.param(("CCO",), id="symmetric-atoms"),
+            pytest.param(("C[C@H](N)CO", "C[C@@H](N)CO"), id="same-charges"),
+            pytest.param(("CO", "CCO"), id="different-molecules"),
+        ],
+    )
+    def test_no_warning_without_averaging_across_molecules(self, smiles):
+        """Averaging within one molecule, or over equal charges, gives no warning."""
+        mols = [openff.toolkit.Molecule.from_smiles(s) for s in smiles]
+        for mol in mols:
+            mol.assign_partial_charges("mmff94")
+        if len(mols) == 1:
+            # Give two symmetry-equivalent methyl hydrogens different charges
+            charges = mols[0].partial_charges.m_as(unit.elementary_charge)
+            hydrogens = [a.molecule_atom_index for a in mols[0].atoms[0].bonded_atoms]
+            hydrogens = [i for i in hydrogens if mols[0].atoms[i].atomic_number == 1]
+            charges[hydrogens[0]] += 0.05
+            charges[hydrogens[1]] -= 0.05
+            mols[0].partial_charges = charges * unit.elementary_charge
+        ff = openff.toolkit.ForceField(SAGE)
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message=".*charges were averaged")
+            add_library_charges_to_forcefield(mols, ff)
 
     def test_charged_molecule_round_trips(self):
         """An ion reproduces its non-zero net charge."""
