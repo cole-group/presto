@@ -1,9 +1,12 @@
 """Unit tests for load_molecules.py, focusing on starting-conformer loading."""
 
+import random
+
 import numpy as np
 import pytest
 from openff.toolkit import Molecule
 from openff.units import unit
+from rdkit import Chem
 from scipy.spatial.distance import pdist
 
 from presto.load_molecules import (
@@ -14,6 +17,7 @@ from presto.load_molecules import (
     load_sdf_molecules,
     load_smiles_molecules,
     mapped_smiles,
+    molecule_graph_smiles,
     molecule_smiles,
 )
 
@@ -294,11 +298,89 @@ class TestFindConflictingMolecules:
         assert self._conflicts("CC(O)CC", "C[C@H](O)CC", "CCO") == [[0, 1]]
 
 
-def test_mapped_smiles_keeps_atom_order():
+_ATOM_ORDER_SMILES = [
+    "C[C@H](O)CC",  # Defined tetrahedral stereo
+    "C/C=C/CO",  # Defined double bond stereo
+    "C[C@H]1CC[C@@H](N)CC1",  # Ring stereo
+    "[O-]C(=O)Cc1ccccc1",  # Charged and aromatic
+]
+"""Molecules to write in several atom orders."""
+
+
+def _random_smiles(smiles: str, n: int = 5) -> list[str]:
+    """Return up to ``n`` different SMILES for a molecule, each in another atom order.
+
+    RDKit keeps the order atoms are written in, so each gives a different atom order.
+    """
+    rdkit_molecule = Chem.MolFromSmiles(smiles)
+    random.seed(0)
+    Chem.rdBase.SeedRandomNumberGenerator(0)
+    return sorted(
+        {Chem.MolToSmiles(rdkit_molecule, doRandom=True) for _ in range(20 * n)}
+    )[:n]
+
+
+def _indexed_bonds(molecule: Molecule) -> set[tuple[int, int, int]]:
+    """Return each bond as its atom indices (lower first) and bond order."""
+    return {
+        (*sorted((bond.atom1_index, bond.atom2_index)), bond.bond_order)
+        for bond in molecule.bonds
+    }
+
+
+@pytest.mark.parametrize("smiles", _ATOM_ORDER_SMILES)
+def test_mapped_smiles_keeps_atom_order(smiles):
     """The mapped SMILES rebuilds the molecule with its atoms in the same order."""
-    molecule = _smiles_mol("C[C@H](O)CC")
-    rebuilt = Molecule.from_mapped_smiles(mapped_smiles(molecule))
-    assert [a.atomic_number for a in rebuilt.atoms] == [
-        a.atomic_number for a in molecule.atoms
-    ]
-    assert Molecule.are_isomorphic(rebuilt, molecule)[0]
+    molecules = [_smiles_mol(s) for s in _random_smiles(smiles)]
+    # The test needs molecules with their atoms in different orders
+    assert len({tuple(a.atomic_number for a in m.atoms) for m in molecules}) > 1
+
+    for molecule in molecules:
+        rebuilt = Molecule.from_mapped_smiles(mapped_smiles(molecule))
+        assert [a.atomic_number for a in rebuilt.atoms] == [
+            a.atomic_number for a in molecule.atoms
+        ]
+        # The same bonds between the same atom indices, and the same molecule
+        assert _indexed_bonds(rebuilt) == _indexed_bonds(molecule)
+        assert molecule_smiles(rebuilt) == molecule_smiles(molecule)
+
+
+@pytest.mark.parametrize("smiles", _ATOM_ORDER_SMILES)
+def test_atom_order_does_not_change_identity(smiles):
+    """Every way of writing a molecule gives the same SMILES keys, so they conflict."""
+    random_smiles = _random_smiles(smiles)
+    molecules = [_smiles_mol(s) for s in random_smiles]
+
+    assert {molecule_smiles(m) for m in molecules} == {molecule_smiles(molecules[0])}
+    assert {molecule_graph_smiles(m) for m in molecules} == {
+        molecule_graph_smiles(molecules[0])
+    }
+    assert find_conflicting_molecules(molecules) == [list(range(len(molecules)))]
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        pytest.param(("C1=CC=CC=C1", "c1ccccc1"), id="kekule-benzene"),
+        pytest.param(("CC(=O)[O-]", "CC([O-])=O"), id="carboxylate"),
+        pytest.param(("C[N+](=O)[O-]", "C[N+]([O-])=O"), id="nitro"),
+    ],
+)
+def test_equivalent_resonance_forms_are_the_same_molecule(smiles):
+    """Forms which only swap equivalent bonds or atoms are the same molecule."""
+    first, second = (_smiles_mol(s) for s in smiles)
+    assert molecule_smiles(first) == molecule_smiles(second)
+    assert find_conflicting_molecules([first, second]) == [[0, 1]]
+
+
+def test_resonance_forms_charged_on_different_atoms_are_different_molecules():
+    """Resonance forms with the charge on non-equivalent atoms are different molecules.
+
+    Identity is by canonical SMILES, which does not normalise resonance, so an
+    amidinium drawn with its charge on either nitrogen gives two molecules. They do not
+    conflict, as they have different graphs.
+    """
+    first, second = (_smiles_mol(s) for s in ("C[N+](C)=C(N)C", "CN(C)C(C)=[NH2+]"))
+    assert molecule_smiles(first) != molecule_smiles(second)
+    assert molecule_graph_smiles(first) != molecule_graph_smiles(second)
+    assert find_conflicting_molecules([first, second]) == []
