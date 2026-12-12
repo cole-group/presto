@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 import networkx as nx
+from loguru import logger
 from openff.toolkit import Molecule, RDKitToolkitWrapper, ToolkitRegistry
 from openff.units import Quantity
 from rdkit import Chem
@@ -61,6 +62,14 @@ def load_smiles_molecules(input_value: str) -> list[Molecule]:
         )
     except Exception as exc:
         raise ValueError(f"Invalid SMILES string: {input_value}") from exc
+
+    # Atoms are in the order they are written, not the map order, so the map only
+    # labels atoms and would leak into mapped SMILES
+    if molecule.properties.pop("atom_map", None) is not None:
+        logger.warning(
+            f"Ignoring the atom map in SMILES {input_value}: the atoms are kept in the "
+            "order they are written in the SMILES."
+        )
 
     return [molecule]
 
@@ -249,8 +258,13 @@ def mapped_smiles(molecule: Molecule) -> str:
     """Return the mapped SMILES which identifies a molecule and its atom order in data.
 
     Every dataset entry stores this for its molecule, so data can be paired with the
-    topology of the molecule it was made from.
+    topology of the molecule it was made from. Any ``atom_map`` property is ignored, so
+    every atom is mapped by its index (plus one) and the SMILES rebuilds the molecule
+    with its atoms in the same order.
     """
+    if "atom_map" in molecule.properties:
+        molecule = Molecule(molecule)
+        del molecule.properties["atom_map"]
     smiles: str = molecule.to_smiles(
         isomeric=True,  # Default
         explicit_hydrogens=True,  # Default
