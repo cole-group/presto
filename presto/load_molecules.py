@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
+import networkx as nx
 from openff.toolkit import Molecule, RDKitToolkitWrapper, ToolkitRegistry
 from openff.units import Quantity
 from rdkit import Chem
@@ -347,20 +348,7 @@ def find_conflicting_molecules(molecules: Sequence[Molecule]) -> list[list[int]]
     which do not conflict with each other. Groups, and the indices in each, are in
     input order.
     """
-    # Union-find over the molecule indices
-    parent = list(range(len(molecules)))
-
-    def find(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    def union(*indices: int) -> None:
-        roots = sorted({find(index) for index in indices})
-        for root in roots[1:]:
-            parent[root] = roots[0]
-
+    # Index the molecules by each stereoisomer they could be, and by their graph
     by_isomer: dict[str, list[int]] = {}
     by_graph: dict[str, list[int]] = {}
     # The graphs of molecules with too many stereoisomers to enumerate
@@ -375,12 +363,21 @@ def find_conflicting_molecules(molecules: Sequence[Molecule]) -> list[list[int]]
         for isomer in isomers:
             by_isomer.setdefault(isomer, []).append(index)
 
+    # A graph with a node per molecule, and an edge between two molecules if they
+    # conflict: they could be the same stereoisomer, or they share a graph with too
+    # many stereoisomers to check. Joining a list of molecules in a path is enough to
+    # connect them all.
+    conflicts: nx.Graph[int] = nx.Graph()
+    conflicts.add_nodes_from(range(len(molecules)))
     for indices in by_isomer.values():
-        union(*indices)
+        nx.add_path(conflicts, indices)
     for graph in unchecked_graphs:
-        union(*by_graph[graph])
+        nx.add_path(conflicts, by_graph[graph])
 
-    groups: dict[int, list[int]] = {}
-    for index in range(len(molecules)):
-        groups.setdefault(find(index), []).append(index)
-    return [group for group in groups.values() if len(group) > 1]
+    # Conflict is not transitive, so report connected components (each sorted, and
+    # in order of their first molecule) rather than pairs
+    return sorted(
+        sorted(component)
+        for component in nx.connected_components(conflicts)
+        if len(component) > 1
+    )
