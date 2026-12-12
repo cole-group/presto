@@ -9,7 +9,6 @@ import datasets.combine
 import descent
 import descent.optim
 import loguru
-import smee
 import tensorboardX
 import torch
 from rich.progress import (
@@ -22,6 +21,7 @@ from rich.progress import (
 
 # from .sample import get_data_MLMD, get_data_MMMD
 from .loss import (
+    TopologiesBySmiles,
     build_angle_equilibrium_restraint,
     compute_overall_loss_and_grad,
     get_loss_closure_fn,
@@ -49,7 +49,7 @@ class TrainingFnArgs(TypedDict):
     trainable_parameters: torch.Tensor
     initial_parameters: torch.Tensor
     trainable: descent.train.Trainable
-    topologies: list[smee.TensorTopology]
+    topologies: TopologiesBySmiles
     datasets: list[list[datasets.Dataset]]
     datasets_test: list[list[datasets.Dataset]]
     dataset_weights: list[float]
@@ -81,7 +81,7 @@ def train_levenberg_marquardt(
     trainable_parameters: torch.Tensor,
     initial_parameters: torch.Tensor,
     trainable: descent.train.Trainable,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     datasets: list[list[datasets.Dataset]],
     datasets_test: list[list[datasets.Dataset]],
     dataset_weights: list[float],
@@ -102,8 +102,9 @@ def train_levenberg_marquardt(
         The initial parameters before training.
     trainable : descent.train.Trainable
         The trainable object containing the parameters.
-    topologies : list[smee.TensorTopology]
-        The topologies of the systems.
+    topologies : TopologiesBySmiles
+        The topology of each molecule, keyed by mapped SMILES. Each dataset's
+        topology is found from the SMILES its entries store.
     datasets : list[list[datasets.Dataset]]
         For each training dataset, the dataset for each molecule.
     datasets_test : list[list[datasets.Dataset]]
@@ -204,7 +205,7 @@ def train_adam(
     trainable_parameters: torch.Tensor,
     initial_parameters: torch.Tensor,
     trainable: descent.train.Trainable,
-    topologies: list[smee.TensorTopology],
+    topologies: TopologiesBySmiles,
     datasets: list[list[datasets.Dataset]],
     datasets_test: list[list[datasets.Dataset]],
     dataset_weights: list[float],
@@ -225,8 +226,9 @@ def train_adam(
         The initial parameters before training.
     trainable : descent.train.Trainable
         The trainable object containing the parameters.
-    topologies : list[smee.TensorTopology]
-        The topologies of the systems.
+    topologies : TopologiesBySmiles
+        The topology of each molecule, keyed by mapped SMILES. Each dataset's
+        topology is found from the SMILES its entries store.
     datasets : list[list[datasets.Dataset]]
         For each training dataset, the dataset for each molecule.
     datasets_test : list[list[datasets.Dataset]]

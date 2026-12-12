@@ -43,12 +43,12 @@ If you use several training or testing datasets, set `mlp_settings` on each item
 Programmatically:
 
 ```python
-from presto.settings import MLPSettings, ...
+from presto.settings import MLPSettings, MoleculeInputSettings, ...
 
 mlp = MLPSettings(ml_potential="aimnet2")
 settings = WorkflowSettings(
     param_settings=ParamSettings(
-        molecules="CCO",
+        molecule_input=MoleculeInputSettings(molecules="CCO"),
         msm_settings=MSMSettings(mlp_settings=mlp),
     ),
     training_sampling_settings=[

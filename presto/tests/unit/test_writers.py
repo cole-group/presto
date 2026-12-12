@@ -229,7 +229,7 @@ def test_report_appends_row_for_each_dataset(tmp_path):
         0.0,
         True,
         trainable=trainable,
-        topologies=[tensor_top],
+        topologies={mol.to_smiles(mapped=True): tensor_top},
         datasets_train=[[dataset]] * 2,
         datasets_test=[[dataset]] * 3,
         dataset_weights=[1.0, 2.0],

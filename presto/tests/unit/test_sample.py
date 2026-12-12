@@ -20,7 +20,9 @@ from presto.data_utils import create_dataset_with_uniform_weights, has_weights
 from presto.find_torsions import (
     DEFAULT_TORSIONS_TO_EXCLUDE_SMARTS,
     DEFAULT_TORSIONS_TO_INCLUDE_SMARTS,
+    get_rot_torsions_by_rot_bond,
 )
+from presto.load_molecules import mapped_smiles
 from presto.outputs import OutputType
 from presto.sample import (
     _GB_FORCES,
@@ -71,7 +73,7 @@ class TestLoadPrecomputedDataset:
     def sample_dataset(self, tmp_path):
         """Create a sample dataset saved to disk."""
         mol = Molecule.from_smiles("CCO")
-        smiles = mol.to_smiles(isomeric=True, explicit_hydrogens=True, mapped=True)
+        smiles = mapped_smiles(mol)
         n_confs = 3
         n_atoms = mol.n_atoms
 
@@ -160,7 +162,7 @@ class TestLoadPrecomputedDataset:
         """Test loading multiple precomputed datasets for multi-molecule fits."""
         # Create two datasets for two different molecules
         mol1 = Molecule.from_smiles("CCO")
-        smiles1 = mol1.to_smiles(isomeric=True, explicit_hydrogens=True, mapped=True)
+        smiles1 = mapped_smiles(mol1)
         dataset1 = create_dataset_with_uniform_weights(
             smiles=smiles1,
             coords=torch.rand(3, mol1.n_atoms, 3, dtype=torch.float64),
@@ -171,7 +173,7 @@ class TestLoadPrecomputedDataset:
         )
 
         mol2 = Molecule.from_smiles("CC")
-        smiles2 = mol2.to_smiles(isomeric=True, explicit_hydrogens=True, mapped=True)
+        smiles2 = mapped_smiles(mol2)
         dataset2 = create_dataset_with_uniform_weights(
             smiles=smiles2,
             coords=torch.rand(2, mol2.n_atoms, 3, dtype=torch.float64),
@@ -229,7 +231,7 @@ class TestLoadPrecomputedDataset:
     def test_multi_molecule_missing_file(self, tmp_path):
         """Test FileNotFoundError when one of multiple datasets is missing."""
         mol = Molecule.from_smiles("CCO")
-        smiles = mol.to_smiles(isomeric=True, explicit_hydrogens=True, mapped=True)
+        smiles = mapped_smiles(mol)
         dataset = create_dataset_with_uniform_weights(
             smiles=smiles,
             coords=torch.rand(3, mol.n_atoms, 3, dtype=torch.float64),
@@ -381,6 +383,54 @@ def test_build_mm_simulation_creates_system_and_simulation():
     assert isinstance(simulation, openmm.app.Simulation)
     assert simulation.system.getNumParticles() == mol.n_atoms
     assert simulation.context.getPlatform().getName() == "CPU"
+
+    @staticmethod
+    def _save_dataset(mol, path):
+        """Save a dataset for ``mol``, with its atoms in its own order, to ``path``."""
+        create_dataset_with_uniform_weights(
+            smiles=mapped_smiles(mol),
+            coords=torch.rand(2, mol.n_atoms, 3, dtype=torch.float64),
+            energy=torch.rand(2, dtype=torch.float64),
+            forces=torch.rand(2, mol.n_atoms, 3, dtype=torch.float64),
+            energy_weight=1.0,
+            forces_weight=1.0,
+        ).save_to_disk(str(path))
+        return path
+
+    def test_raises_when_paths_in_wrong_order(self, tmp_path):
+        """Datasets given in the wrong order are rejected, naming the path."""
+        ethanol, ethane = Molecule.from_smiles("CCO"), Molecule.from_smiles("CC")
+        paths = [
+            self._save_dataset(ethane, tmp_path / "ethane"),
+            self._save_dataset(ethanol, tmp_path / "ethanol"),
+        ]
+
+        with pytest.raises(
+            ValueError,
+            match=r"dataset at .*ethane \(molecule 0 .*should hold data for CCO",
+        ):
+            load_precomputed_dataset(
+                mols=[ethanol, ethane],
+                off_ff=ForceField(SAGE),
+                device=torch.device("cpu"),
+                settings=PreComputedDatasetSettings(dataset_paths=paths),
+                output_paths={},
+            )
+
+    def test_raises_when_atoms_in_different_order(self, tmp_path):
+        """A dataset for the molecule, with its atoms in another order, is rejected."""
+        mol = Molecule.from_smiles("CCO")
+        reordered = mol.remap({i: mol.n_atoms - 1 - i for i in range(mol.n_atoms)})
+        path = self._save_dataset(reordered, tmp_path / "reordered")
+
+        with pytest.raises(ValueError, match=r"reordered.*different order"):
+            load_precomputed_dataset(
+                mols=[mol],
+                off_ff=ForceField(SAGE),
+                device=torch.device("cpu"),
+                settings=PreComputedDatasetSettings(dataset_paths=path),
+                output_paths={},
+            )
 
 
 class TestTorsionRestraints:
@@ -649,6 +699,128 @@ class TestGetMoleculeFromDataset:
 
         assert isinstance(result, Molecule)
         assert result.n_atoms == mol.n_atoms
+
+    def test_keeps_atom_order(self):
+        """The molecule's atoms, and so its torsions, follow the dataset's order."""
+        mol = Molecule.from_smiles("CC(O)CC", allow_undefined_stereo=True)
+        dataset = create_dataset_with_uniform_weights(
+            smiles=mapped_smiles(mol),
+            coords=torch.zeros(1, mol.n_atoms, 3, dtype=torch.float64),
+            energy=torch.zeros(1, dtype=torch.float64),
+            forces=torch.zeros(1, mol.n_atoms, 3, dtype=torch.float64),
+            energy_weight=1.0,
+            forces_weight=1.0,
+        )
+
+        result = _get_molecule_from_dataset(dataset)
+
+        assert [a.atomic_number for a in result.atoms] == [
+            a.atomic_number for a in mol.atoms
+        ]
+        assert get_rot_torsions_by_rot_bond(result) == get_rot_torsions_by_rot_bond(mol)
+
+
+class TestTorsionMinimisationRestrainsTheRightAtoms:
+    """Torsion-restrained minimisation restrains the dataset's own torsions."""
+
+    @staticmethod
+    def _reordered_butane(dihedral: float) -> tuple[Molecule, tuple[int, ...]]:
+        """Return butane with its atoms in reverse order, and its C-C-C-C torsion.
+
+        Reversing the atoms puts the hydrogens first, so this order is not the one
+        ``Molecule.from_smiles`` gives. The C-C-C-C torsion is set to ``dihedral``
+        degrees, near an eclipsed maximum, so it relaxes away unless restrained.
+        """
+        template = Molecule.from_smiles("CCCC")
+        template.generate_conformers(n_conformers=1)
+        conformer = template.to_rdkit().GetConformer()
+        rdMolTransforms.SetDihedralDeg(conformer, 0, 1, 2, 3, dihedral)
+        mol = Molecule.from_smiles("CCCC")
+        mol.add_conformer(conformer.GetPositions() * off_unit.angstrom)
+
+        n_atoms = mol.n_atoms
+        reordered = mol.remap({i: n_atoms - 1 - i for i in range(n_atoms)})
+        torsion = tuple(n_atoms - 1 - i for i in (0, 1, 2, 3))
+        assert all(reordered.atoms[i].atomic_number == 6 for i in torsion)
+        return reordered, torsion
+
+    @staticmethod
+    def _dihedral(mol: Molecule, coords: np.ndarray, torsion) -> float:
+        """Return the dihedral of ``torsion`` in each frame of ``coords`` (Å), in degrees."""
+        trajectory = mdtraj.Trajectory(
+            xyz=coords.reshape(-1, mol.n_atoms, 3) / 10.0,
+            topology=mdtraj.Topology.from_openmm(mol.to_topology().to_openmm()),
+        )
+        return np.rad2deg(mdtraj.compute_dihedrals(trajectory, [torsion])[:, 0])
+
+    @pytest.mark.parametrize(
+        ("force_constant", "restrained"),
+        [
+            pytest.param(1.0e5, True, id="restrained"),
+            # A control: without the restraint the torsion relaxes, so the restrained
+            # case can only pass if the restraint acts on the right atoms
+            pytest.param(0.0, False, id="unrestrained"),
+        ],
+    )
+    def test_restrains_dataset_torsions(self, force_constant, restrained):
+        """Restraints follow the dataset's atom order, not the canonical one."""
+        start = 120.0
+        mol, torsion = self._reordered_butane(start)
+        coords = torch.tensor(
+            mol.conformers[0].m_as(off_unit.angstrom), dtype=torch.float64
+        ).unsqueeze(0)
+        dataset = create_dataset_with_uniform_weights(
+            smiles=mapped_smiles(mol),
+            coords=coords,
+            energy=torch.zeros(1, dtype=torch.float64),
+            forces=torch.zeros_like(coords),
+            energy_weight=1.0,
+            forces_weight=1.0,
+        )
+        dataset.set_format("torch")
+
+        interchange = openff.interchange.Interchange.from_smirnoff(
+            ForceField(SAGE), Topology.from_molecules(mol)
+        )
+        # The MM force field stands in for the MLP, so no model is needed
+        ml_simulation, mm_simulation = (
+            _build_mm_simulation(
+                interchange,
+                300.0 * omm_unit.kelvin,
+                1.0 * omm_unit.femtoseconds,
+                torch.device("cpu"),
+            )[0]
+            for _ in range(2)
+        )
+
+        with patch(
+            "presto.sample._add_torsion_restraint_forces",
+            wraps=_add_torsion_restraint_forces,
+        ) as add_restraints:
+            mm_min, ml_min = generate_torsion_minimised_dataset(
+                dataset,
+                ml_simulation,
+                mm_simulation,
+                torsion_restraint_force_constant=force_constant,
+                ml_minimisation_steps=200,
+                mm_minimisation_steps=200,
+            )
+
+        # Both simulations restrain the torsions of the molecule in the dataset's order
+        expected = list(get_rot_torsions_by_rot_bond(mol).values())
+        assert [call.args[1] for call in add_restraints.call_args_list] == [
+            expected,
+            expected,
+        ]
+        assert any(set(t[1:3]) == set(torsion[1:3]) for t in expected)
+
+        for minimised in (ml_min, mm_min):
+            final = self._dihedral(mol, minimised[0]["coords"].numpy(), torsion)
+            moved = np.abs((final - start + 180.0) % 360.0 - 180.0)
+            if restrained:
+                assert np.all(moved < 5.0)
+            else:
+                assert np.all(moved > 10.0)
 
 
 class TestGetTorsionBiasForces:

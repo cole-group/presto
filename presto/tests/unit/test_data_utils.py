@@ -1,5 +1,6 @@
 """Unit tests for data_utils module."""
 
+import datasets
 import openff.interchange
 import pytest
 import smee
@@ -10,6 +11,7 @@ from openff.toolkit import ForceField, Molecule
 from presto.data_utils import (
     WeightedEntry,
     apply_conformer_weights,
+    check_dataset_molecule,
     create_dataset_with_uniform_weights,
     create_weighted_dataset,
     filter_dataset_outliers,
@@ -19,6 +21,7 @@ from presto.data_utils import (
     load_conformer_weights_fn,
     merge_weighted_datasets,
 )
+from presto.load_molecules import load_smiles_molecules, mapped_smiles
 from presto.settings import OutlierFilterSettings
 from presto.tests.conftest import SAGE
 
@@ -777,3 +780,58 @@ class TestConformerWeights:
             load_conformer_weights_fn("presto.data_utils:logger_does_not_exist")
         with pytest.raises(ModuleNotFoundError):
             load_conformer_weights_fn("not_a_real_module:weights")
+
+
+class TestCheckDatasetMolecule:
+    """Tests for checking that a dataset holds data for its molecule."""
+
+    @staticmethod
+    def _dataset(smiles: str, n_atoms: int) -> datasets.Dataset:
+        dataset = create_dataset_with_uniform_weights(
+            smiles=smiles,
+            coords=torch.zeros(2, n_atoms, 3, dtype=torch.float64),
+            energy=torch.zeros(2, dtype=torch.float64),
+            forces=torch.zeros(2, n_atoms, 3, dtype=torch.float64),
+            energy_weight=1.0,
+            forces_weight=1.0,
+        )
+        dataset.set_format("torch")
+        return dataset
+
+    @pytest.fixture
+    def molecule(self) -> Molecule:
+        """A molecule with defined stereo."""
+        return load_smiles_molecules("C[C@H](O)CC")[0]
+
+    def test_matching_dataset_passes(self, molecule):
+        """A dataset made from the molecule passes."""
+        dataset = self._dataset(mapped_smiles(molecule), molecule.n_atoms)
+        check_dataset_molecule(dataset, molecule, "data")
+
+    def test_other_spelling_of_same_atom_order_raises(self, molecule):
+        """A mapped SMILES not written by presto is rejected, even for the same order."""
+        from rdkit import Chem
+
+        expected = mapped_smiles(molecule)
+        params = Chem.SmilesParserParams()
+        params.removeHs = False
+        other = Chem.MolToSmiles(Chem.MolFromSmiles(expected, params), rootedAtAtom=3)
+        assert other != expected
+        dataset = self._dataset(other, molecule.n_atoms)
+        with pytest.raises(ValueError, match="written by a tool other than presto"):
+            check_dataset_molecule(dataset, molecule, "data")
+
+    def test_different_atom_order_raises(self, molecule):
+        """The same molecule with its atoms in another order is rejected."""
+        n_atoms = molecule.n_atoms
+        reordered = molecule.remap({i: n_atoms - 1 - i for i in range(n_atoms)})
+        dataset = self._dataset(mapped_smiles(reordered), n_atoms)
+        with pytest.raises(ValueError, match="different order"):
+            check_dataset_molecule(dataset, molecule, "data")
+
+    def test_other_molecule_raises(self, molecule):
+        """Data for another molecule is rejected, naming both molecules."""
+        other = load_smiles_molecules("C[C@@H](O)CC")[0]
+        dataset = self._dataset(mapped_smiles(other), other.n_atoms)
+        with pytest.raises(ValueError, match=r"my data should hold data for C"):
+            check_dataset_molecule(dataset, molecule, "my data")

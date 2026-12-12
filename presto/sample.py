@@ -26,6 +26,7 @@ from rich.progress import track
 
 from . import mlp, settings
 from .data_utils import (
+    check_dataset_molecule,
     create_dataset_with_uniform_weights,
     merge_weighted_datasets,
 )
@@ -34,7 +35,11 @@ from .find_torsions import (
     DEFAULT_TORSIONS_TO_INCLUDE_SMARTS,
     get_rot_torsions_by_rot_bond,
 )
-from .load_molecules import load_conformers_for_molecule
+from .load_molecules import (
+    RDKIT_REGISTRY,
+    load_conformers_for_molecule,
+    mapped_smiles,
+)
 from .metadynamics import Metadynamics
 from .outputs import OutputType, get_mol_path
 from .utils.gpu import cleanup_simulation
@@ -111,7 +116,11 @@ def _copy_mol_and_add_conformers(
     mol = copy.deepcopy(mol)
 
     if starting_conformers is None:
-        mol.generate_conformers(n_conformers=n_conformers, rms_cutoff=0.0 * _ANGSTROM)
+        mol.generate_conformers(
+            n_conformers=n_conformers,
+            rms_cutoff=0.0 * _ANGSTROM,
+            toolkit_registry=RDKIT_REGISTRY,
+        )
         n_gen_conformers = len(mol.conformers)
         if n_gen_conformers < n_conformers:
             logger.warning(
@@ -357,7 +366,7 @@ def _run_md(
             simulation.reporters.remove(reporter)
 
     # Return a Dataset with energies relative to the first snapshot
-    smiles = mol.to_smiles(isomeric=True, explicit_hydrogens=True, mapped=True)
+    smiles = mapped_smiles(mol)
     coords_out = torch.as_tensor(np.array(coords))
     energy_0 = energy[0]
     energy_out = torch.as_tensor(np.array([x - energy_0 for x in energy]))
@@ -828,7 +837,11 @@ def _get_molecule_from_dataset(
     assert len(dataset) == 1, "Dataset should contain exactly one entry."
     entry = dataset[0]
     smiles = entry["smiles"]
-    return openff.toolkit.Molecule.from_smiles(smiles, allow_undefined_stereo=True)
+    # The SMILES is mapped, and only from_mapped_smiles orders the atoms by the map,
+    # so atom indices (e.g. of torsions) agree with the dataset's coordinates
+    return openff.toolkit.Molecule.from_mapped_smiles(
+        smiles, allow_undefined_stereo=True, toolkit_registry=RDKIT_REGISTRY
+    )
 
 
 def _find_available_force_group(simulation: Simulation) -> int:
@@ -1783,7 +1796,9 @@ def load_precomputed_dataset(
     Raises:
     ------
     ValueError
-        If the number of dataset paths doesn't match the number of molecules.
+        If the number of dataset paths doesn't match the number of molecules, or a
+        dataset does not hold data for its molecule with the atoms in the same order
+        (e.g. because the paths are in the wrong order).
     FileNotFoundError
         If any dataset path doesn't exist.
     """
@@ -1811,6 +1826,12 @@ def load_precomputed_dataset(
             f"Loading pre-computed dataset for molecule {mol_idx} from {dataset_path}"
         )
         loaded_dataset = datasets.load_from_disk(str(dataset_path))
+        check_dataset_molecule(
+            loaded_dataset,
+            mols[mol_idx],
+            f"The pre-computed dataset at {dataset_path} (molecule {mol_idx} of this "
+            "dataset)",
+        )
         loaded_dataset.set_format("torch", device=device)
         loaded_datasets.append(loaded_dataset)
 

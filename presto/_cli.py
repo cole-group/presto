@@ -5,7 +5,12 @@ from typing import Any, Self
 
 import loguru
 from pydantic import BaseModel, Field, field_validator, model_validator
-from pydantic_settings import CliApp, CliPositionalArg, CliSubCommand
+from pydantic_settings import (
+    CliApp,
+    CliPositionalArg,
+    CliSubCommand,
+    SettingsConfigDict,
+)
 from rich.logging import RichHandler
 
 from . import __version__
@@ -14,6 +19,7 @@ from .analyse import analyse_workflow
 from .outputs import OutputStage, OutputType, StageKind, WorkflowPathManager
 from .settings import (
     _DEFAULT_INPUT_PLACEHOLDER,
+    MoleculeInputSettings,
     ParamSettings,
     SamplingSettings,
     WorkflowSettings,
@@ -98,22 +104,12 @@ class TrainFromCli(WorkflowSettings):
     # These validators expect lists of protocols, so they run instead on the
     # WorkflowSettings built in cli_cmd.
     @model_validator(mode="after")
-    def validate_starting_conformers_match_molecules(self) -> Self:
-        """Defer to the WorkflowSettings built in cli_cmd."""
-        return self
-
-    @model_validator(mode="after")
-    def validate_pre_computed_dataset_counts(self) -> Self:
+    def validate_dataset_molecules(self) -> Self:
         """Defer to the WorkflowSettings built in cli_cmd."""
         return self
 
     @model_validator(mode="after")
     def validate_memory_without_pre_computed(self) -> Self:
-        """Defer to the WorkflowSettings built in cli_cmd."""
-        return self
-
-    @model_validator(mode="after")
-    def validate_molecule_weight_counts(self) -> Self:
         """Defer to the WorkflowSettings built in cli_cmd."""
         return self
 
@@ -153,7 +149,8 @@ class WriteDefaultYAML(BaseModel):
     Example: ``presto write-default-yaml workflow_settings.yaml``
 
     The written file contains the placeholder ``CHANGEME`` under
-    ``param_settings.molecules`` — edit it before running ``train-from-yaml``.
+    ``param_settings.molecule_input.molecules``. Edit it before running
+    ``train-from-yaml``.
     """
 
     file_name: CliPositionalArg[Path] = Field(
@@ -165,10 +162,16 @@ class WriteDefaultYAML(BaseModel):
         logger.info(f"Writing default YAML settings to {self.file_name}.")
         # Temporarily set a valid molecule input to pass validation, then overwrite it
         # with a placeholder value before writing the file
-        param_settings = ParamSettings(molecule_input_type="smiles", molecules="O")
+        param_settings = ParamSettings(
+            molecule_input=MoleculeInputSettings(input_type="smiles", molecules="O")
+        )
         WorkflowSettings(param_settings=param_settings).to_yaml(
             self.file_name,
-            overwrite={"param_settings": {"molecules": [_DEFAULT_INPUT_PLACEHOLDER]}},
+            overwrite={
+                "param_settings": {
+                    "molecule_input": {"molecules": [_DEFAULT_INPUT_PLACEHOLDER]}
+                }
+            },
         )
 
 
@@ -217,6 +220,17 @@ class Analyse(BaseModel):
 
 class CLI(BaseModel):
     """presto: parameterise a bespoke force field from high-temperature MD data."""
+
+    # Keep the common molecule flags short, e.g. `--param-settings.molecules CCO`
+    # rather than `--param-settings.molecule-input.molecules CCO`.
+    model_config = SettingsConfigDict(
+        cli_shortcuts={
+            "param-settings.molecule-input.molecules": "param-settings.molecules",
+            "param-settings.molecule-input.input-type": (
+                "param-settings.molecule-input-type"
+            ),
+        }
+    )
 
     version: CliSubCommand[Version] = Field(
         description="Print the version of presto and exit.",

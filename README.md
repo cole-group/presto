@@ -64,7 +64,7 @@ presto write-default-yaml default.yaml
 presto train-from-yaml default.yaml
 ```
 
-For SDF inputs, set `molecule_input_type: sdf` and list one or more `.sdf` files under `molecules`. Each SDF may contain one or more molecules. For example, with the CLI:
+For SDF inputs, set `param_settings.molecule_input.input_type: sdf` and list one or more `.sdf` files under `param_settings.molecule_input.molecules`. Each SDF may contain one or more molecules. For example, with the CLI:
 ```bash
 presto train --param-settings.molecule-input-type sdf --param-settings.molecules input_molecule.sdf
 ```

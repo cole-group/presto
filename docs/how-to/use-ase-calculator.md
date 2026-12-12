@@ -15,6 +15,7 @@ The MLP is used in three places — MSM initialisation, training sampling, and t
 from presto.settings import (
     MLMDSamplingSettings,
     MLPSettings,
+    MoleculeInputSettings,
     MSMSettings,
     ParamSettings,
     WorkflowSettings,
@@ -31,8 +32,7 @@ ase_mlp = MLPSettings(
 
 settings = WorkflowSettings(
     param_settings=ParamSettings(
-        molecule_input_type="smiles",
-        molecules="CCO",
+        molecule_input=MoleculeInputSettings(input_type="smiles", molecules="CCO"),
         msm_settings=MSMSettings(mlp_settings=ase_mlp),
     ),
     device_type="cuda",

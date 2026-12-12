@@ -1,6 +1,6 @@
 # Use SDF inputs
 
-By default `presto` reads SMILES strings under `param_settings.molecules`. To use one or more SDF files instead, set `molecule_input_type: sdf`.
+By default `presto` reads SMILES strings under `param_settings.molecule_input.molecules`. To use one or more SDF files instead, set `param_settings.molecule_input.input_type: sdf`.
 
 ## CLI form
 
@@ -16,10 +16,11 @@ For multiple SDF files, repeat the `--param-settings.molecules` flag, or use the
 
 ```yaml
 param_settings:
-    molecule_input_type: sdf
-    molecules:
-        - ligand_a.sdf
-        - ligand_b.sdf
+    molecule_input:
+        input_type: sdf
+        molecules:
+            - ligand_a.sdf
+            - ligand_b.sdf
 ```
 
 ## Multi-molecule SDF behaviour

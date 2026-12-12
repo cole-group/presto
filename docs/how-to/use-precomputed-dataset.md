@@ -66,13 +66,14 @@ training_sampling_settings:
 
 ## Multi-molecule fits
 
-For congeneric series, `dataset_paths` is a list — one path per molecule, in the same order as `param_settings.molecules`:
+For congeneric series, `dataset_paths` is a list, with one path per molecule in the dataset. They are in the same order as the protocol's own `molecule_input`, if it has one, or otherwise `param_settings.molecule_input`:
 
 ```yaml
 param_settings:
-    molecules:
-        - CCO
-        - CCC
+    molecule_input:
+        molecules:
+            - CCO
+            - CCC
 training_sampling_settings:
 -   sampling_protocol: pre_computed
     dataset_paths:

@@ -40,9 +40,10 @@ The protocol must be given alongside any other `--training-sampling-settings.*` 
 
 ```yaml
 param_settings:
-    molecule_input_type: smiles
-    molecules:
-        - CCO
+    molecule_input:
+        input_type: smiles
+        molecules:
+            - CCO
     msm_settings:
         # optional: also seed the MSM Hessian step from the same (or a different) SDF
         starting_conformers: my_conformers.sdf

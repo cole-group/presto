@@ -22,6 +22,9 @@ import pyarrow
 import smee
 import smee.converters
 import torch
+from openff.toolkit import Molecule
+
+from .load_molecules import RDKIT_REGISTRY, mapped_smiles, molecule_smiles
 
 if TYPE_CHECKING:
     from presto.settings import OutlierFilterSettings
@@ -519,3 +522,48 @@ def filter_dataset_outliers(
 
     # Create new dataset
     return create_weighted_dataset(typing.cast(list[WeightedEntry], filtered_entries))
+
+
+def check_dataset_molecule(
+    dataset: datasets.Dataset, molecule: Molecule, description: str
+) -> None:
+    """Check a dataset holds data for ``molecule``, with its atoms in the same order.
+
+    Topologies are found from each entry's mapped SMILES, so every entry must store
+    ``mapped_smiles(molecule)``, as data sampled by presto does.
+
+    Args:
+        dataset: The data for one molecule.
+        molecule: The molecule the data should be for.
+        description: Names the dataset in error messages, e.g. its path.
+
+    Raises:
+        ValueError: If an entry's SMILES is not ``mapped_smiles(molecule)``: the entry
+            is for another molecule, or for this molecule with its atoms in another
+            order or written by another tool.
+    """
+    expected = mapped_smiles(molecule)
+    for smiles in sorted(set(dataset["smiles"]) - {expected}):
+        try:
+            entry_molecule = Molecule.from_mapped_smiles(
+                smiles, allow_undefined_stereo=True, toolkit_registry=RDKIT_REGISTRY
+            )
+        except Exception as exc:
+            raise ValueError(
+                f"{description} has an entry with SMILES {smiles}, which could not be "
+                "read as a mapped SMILES."
+            ) from exc
+        if molecule_smiles(entry_molecule) == molecule_smiles(molecule):
+            raise ValueError(
+                f"{description} is for {molecule_smiles(molecule)}, but stores the "
+                f"mapped SMILES {smiles} rather than {expected}. Its atoms may be in a "
+                "different order from those of the molecule in "
+                "param_settings.molecule_input, or it may have been written by a tool "
+                "other than presto. Generate the data with presto, with the atoms in "
+                "the order of that molecule."
+            )
+        raise ValueError(
+            f"{description} should hold data for {molecule_smiles(molecule)}, but has "
+            f"data for {molecule_smiles(entry_molecule)}. Check that dataset_paths "
+            "are given in the order of the dataset's molecules."
+        )

@@ -29,7 +29,7 @@ presto train \
 
 ```bash
 presto write-default-yaml workflow_settings.yaml
-# edit param_settings.molecules, optionally tune the fields above
+# edit param_settings.molecule_input.molecules, optionally tune the fields above
 presto train-from-yaml workflow_settings.yaml
 ```
 
