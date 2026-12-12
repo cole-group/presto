@@ -715,6 +715,109 @@ class TestGetMoleculeFromDataset:
         assert get_rot_torsions_by_rot_bond(result) == get_rot_torsions_by_rot_bond(mol)
 
 
+class TestTorsionMinimisationRestrainsTheRightAtoms:
+    """Torsion-restrained minimisation restrains the dataset's own torsions."""
+
+    @staticmethod
+    def _reordered_butane(dihedral: float) -> tuple[Molecule, tuple[int, ...]]:
+        """Return butane with its atoms in reverse order, and its C-C-C-C torsion.
+
+        Reversing the atoms puts the hydrogens first, so this order is not the one
+        ``Molecule.from_smiles`` gives. The C-C-C-C torsion is set to ``dihedral``
+        degrees, near an eclipsed maximum, so it relaxes away unless restrained.
+        """
+        template = Molecule.from_smiles("CCCC")
+        template.generate_conformers(n_conformers=1)
+        conformer = template.to_rdkit().GetConformer()
+        rdMolTransforms.SetDihedralDeg(conformer, 0, 1, 2, 3, dihedral)
+        mol = Molecule.from_smiles("CCCC")
+        mol.add_conformer(conformer.GetPositions() * off_unit.angstrom)
+
+        n_atoms = mol.n_atoms
+        reordered = mol.remap({i: n_atoms - 1 - i for i in range(n_atoms)})
+        torsion = tuple(n_atoms - 1 - i for i in (0, 1, 2, 3))
+        assert all(reordered.atoms[i].atomic_number == 6 for i in torsion)
+        return reordered, torsion
+
+    @staticmethod
+    def _dihedral(mol: Molecule, coords: np.ndarray, torsion) -> float:
+        """Return the dihedral of ``torsion`` in each frame of ``coords`` (Å), in degrees."""
+        trajectory = mdtraj.Trajectory(
+            xyz=coords.reshape(-1, mol.n_atoms, 3) / 10.0,
+            topology=mdtraj.Topology.from_openmm(mol.to_topology().to_openmm()),
+        )
+        return np.rad2deg(mdtraj.compute_dihedrals(trajectory, [torsion])[:, 0])
+
+    @pytest.mark.parametrize(
+        ("force_constant", "restrained"),
+        [
+            pytest.param(1.0e5, True, id="restrained"),
+            # A control: without the restraint the torsion relaxes, so the restrained
+            # case can only pass if the restraint acts on the right atoms
+            pytest.param(0.0, False, id="unrestrained"),
+        ],
+    )
+    def test_restrains_dataset_torsions(self, force_constant, restrained):
+        """Restraints follow the dataset's atom order, not the canonical one."""
+        start = 120.0
+        mol, torsion = self._reordered_butane(start)
+        coords = torch.tensor(
+            mol.conformers[0].m_as(off_unit.angstrom), dtype=torch.float64
+        ).unsqueeze(0)
+        dataset = create_dataset_with_uniform_weights(
+            smiles=mapped_smiles(mol),
+            coords=coords,
+            energy=torch.zeros(1, dtype=torch.float64),
+            forces=torch.zeros_like(coords),
+            energy_weight=1.0,
+            forces_weight=1.0,
+        )
+        dataset.set_format("torch")
+
+        interchange = openff.interchange.Interchange.from_smirnoff(
+            ForceField(SAGE), Topology.from_molecules(mol)
+        )
+        # The MM force field stands in for the MLP, so no model is needed
+        ml_simulation, mm_simulation = (
+            _build_mm_simulation(
+                interchange,
+                300.0 * omm_unit.kelvin,
+                1.0 * omm_unit.femtoseconds,
+                torch.device("cpu"),
+            )[0]
+            for _ in range(2)
+        )
+
+        with patch(
+            "presto.sample._add_torsion_restraint_forces",
+            wraps=_add_torsion_restraint_forces,
+        ) as add_restraints:
+            mm_min, ml_min = generate_torsion_minimised_dataset(
+                dataset,
+                ml_simulation,
+                mm_simulation,
+                torsion_restraint_force_constant=force_constant,
+                ml_minimisation_steps=200,
+                mm_minimisation_steps=200,
+            )
+
+        # Both simulations restrain the torsions of the molecule in the dataset's order
+        expected = list(get_rot_torsions_by_rot_bond(mol).values())
+        assert [call.args[1] for call in add_restraints.call_args_list] == [
+            expected,
+            expected,
+        ]
+        assert any(set(t[1:3]) == set(torsion[1:3]) for t in expected)
+
+        for minimised in (ml_min, mm_min):
+            final = self._dihedral(mol, minimised[0]["coords"].numpy(), torsion)
+            moved = np.abs((final - start + 180.0) % 360.0 - 180.0)
+            if restrained:
+                assert np.all(moved < 5.0)
+            else:
+                assert np.all(moved > 10.0)
+
+
 class TestGetTorsionBiasForces:
     """Tests for _get_torsion_bias_forces function."""
 
