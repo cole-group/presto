@@ -262,6 +262,54 @@ class TestLoadPrecomputedDataset:
                 output_paths={},
             )
 
+    @staticmethod
+    def _save_dataset(mol, path):
+        """Save a dataset for ``mol``, with its atoms in its own order, to ``path``."""
+        create_dataset_with_uniform_weights(
+            smiles=mapped_smiles(mol),
+            coords=torch.rand(2, mol.n_atoms, 3, dtype=torch.float64),
+            energy=torch.rand(2, dtype=torch.float64),
+            forces=torch.rand(2, mol.n_atoms, 3, dtype=torch.float64),
+            energy_weight=1.0,
+            forces_weight=1.0,
+        ).save_to_disk(str(path))
+        return path
+
+    def test_raises_when_paths_in_wrong_order(self, tmp_path):
+        """Datasets given in the wrong order are rejected, naming the path."""
+        ethanol, ethane = Molecule.from_smiles("CCO"), Molecule.from_smiles("CC")
+        paths = [
+            self._save_dataset(ethane, tmp_path / "ethane"),
+            self._save_dataset(ethanol, tmp_path / "ethanol"),
+        ]
+
+        with pytest.raises(
+            ValueError,
+            match=r"dataset at .*ethane \(molecule 0 .*should hold data for CCO",
+        ):
+            load_precomputed_dataset(
+                mols=[ethanol, ethane],
+                off_ff=ForceField(SAGE),
+                device=torch.device("cpu"),
+                settings=PreComputedDatasetSettings(dataset_paths=paths),
+                output_paths={},
+            )
+
+    def test_raises_when_atoms_in_different_order(self, tmp_path):
+        """A dataset for the molecule, with its atoms in another order, is rejected."""
+        mol = Molecule.from_smiles("CCO")
+        reordered = mol.remap({i: mol.n_atoms - 1 - i for i in range(mol.n_atoms)})
+        path = self._save_dataset(reordered, tmp_path / "reordered")
+
+        with pytest.raises(ValueError, match=r"reordered.*different order"):
+            load_precomputed_dataset(
+                mols=[mol],
+                off_ff=ForceField(SAGE),
+                device=torch.device("cpu"),
+                settings=PreComputedDatasetSettings(dataset_paths=path),
+                output_paths={},
+            )
+
 
 @pytest.fixture
 def mock_molecule():
@@ -383,54 +431,6 @@ def test_build_mm_simulation_creates_system_and_simulation():
     assert isinstance(simulation, openmm.app.Simulation)
     assert simulation.system.getNumParticles() == mol.n_atoms
     assert simulation.context.getPlatform().getName() == "CPU"
-
-    @staticmethod
-    def _save_dataset(mol, path):
-        """Save a dataset for ``mol``, with its atoms in its own order, to ``path``."""
-        create_dataset_with_uniform_weights(
-            smiles=mapped_smiles(mol),
-            coords=torch.rand(2, mol.n_atoms, 3, dtype=torch.float64),
-            energy=torch.rand(2, dtype=torch.float64),
-            forces=torch.rand(2, mol.n_atoms, 3, dtype=torch.float64),
-            energy_weight=1.0,
-            forces_weight=1.0,
-        ).save_to_disk(str(path))
-        return path
-
-    def test_raises_when_paths_in_wrong_order(self, tmp_path):
-        """Datasets given in the wrong order are rejected, naming the path."""
-        ethanol, ethane = Molecule.from_smiles("CCO"), Molecule.from_smiles("CC")
-        paths = [
-            self._save_dataset(ethane, tmp_path / "ethane"),
-            self._save_dataset(ethanol, tmp_path / "ethanol"),
-        ]
-
-        with pytest.raises(
-            ValueError,
-            match=r"dataset at .*ethane \(molecule 0 .*should hold data for CCO",
-        ):
-            load_precomputed_dataset(
-                mols=[ethanol, ethane],
-                off_ff=ForceField(SAGE),
-                device=torch.device("cpu"),
-                settings=PreComputedDatasetSettings(dataset_paths=paths),
-                output_paths={},
-            )
-
-    def test_raises_when_atoms_in_different_order(self, tmp_path):
-        """A dataset for the molecule, with its atoms in another order, is rejected."""
-        mol = Molecule.from_smiles("CCO")
-        reordered = mol.remap({i: mol.n_atoms - 1 - i for i in range(mol.n_atoms)})
-        path = self._save_dataset(reordered, tmp_path / "reordered")
-
-        with pytest.raises(ValueError, match=r"reordered.*different order"):
-            load_precomputed_dataset(
-                mols=[mol],
-                off_ff=ForceField(SAGE),
-                device=torch.device("cpu"),
-                settings=PreComputedDatasetSettings(dataset_paths=path),
-                output_paths={},
-            )
 
 
 class TestTorsionRestraints:

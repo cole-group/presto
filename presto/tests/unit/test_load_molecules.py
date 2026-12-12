@@ -5,6 +5,7 @@ import random
 import numpy as np
 import pytest
 from openff.toolkit import Molecule
+from loguru import logger
 from openff.units import unit
 from rdkit import Chem
 from scipy.spatial.distance import pdist
@@ -343,6 +344,56 @@ def test_mapped_smiles_keeps_atom_order(smiles):
         # The same bonds between the same atom indices, and the same molecule
         assert _indexed_bonds(rebuilt) == _indexed_bonds(molecule)
         assert molecule_smiles(rebuilt) == molecule_smiles(molecule)
+
+
+def _atom_map_numbers(smiles: str) -> list[int]:
+    """Return the atom map number of each atom in a SMILES, 0 for unmapped atoms."""
+    rdmol = Chem.MolFromSmiles(smiles, sanitize=False)
+    return [atom.GetAtomMapNum() for atom in rdmol.GetAtoms()]
+
+
+@pytest.mark.parametrize("smiles", ["[CH3:1]CCC", "[CH3:2][OH:1]"])
+def test_mapped_smiles_ignores_user_atom_map(smiles):
+    """A user atom map does not leak into the mapped SMILES or reorder the atoms."""
+    molecule = Molecule.from_smiles(smiles)
+    assert "atom_map" in molecule.properties
+
+    result = mapped_smiles(molecule)
+
+    assert sorted(_atom_map_numbers(result)) == list(range(1, molecule.n_atoms + 1))
+    rebuilt = Molecule.from_mapped_smiles(result)
+    assert [a.atomic_number for a in rebuilt.atoms] == [
+        a.atomic_number for a in molecule.atoms
+    ]
+    assert _indexed_bonds(rebuilt) == _indexed_bonds(molecule)
+    # The caller's molecule is not changed
+    assert "atom_map" in molecule.properties
+
+
+def test_load_smiles_molecules_warns_about_and_drops_atom_map():
+    """A mapped input SMILES loads with a warning, and without its atom map."""
+    messages: list[str] = []
+    sink_id = logger.add(messages.append, level="WARNING", format="{message}")
+    try:
+        [molecule] = load_smiles_molecules("[CH3:2][OH:1]")
+    finally:
+        logger.remove(sink_id)
+
+    assert "atom_map" not in molecule.properties
+    assert [a.atomic_number for a in molecule.atoms][:2] == [6, 8]
+    assert any("Ignoring the atom map" in message for message in messages)
+
+
+def test_load_smiles_molecules_does_not_warn_without_atom_map():
+    """An unmapped input SMILES loads without an atom map warning."""
+    messages: list[str] = []
+    sink_id = logger.add(messages.append, level="WARNING", format="{message}")
+    try:
+        load_smiles_molecules("CCO")
+    finally:
+        logger.remove(sink_id)
+
+    assert not any("atom map" in message for message in messages)
 
 
 @pytest.mark.parametrize("smiles", _ATOM_ORDER_SMILES)

@@ -1510,14 +1510,17 @@ class WorkflowSettings(_DefaultSettings):
             DatasetSplit.TEST: self.testing_sampling_settings,
         }
 
-    def dataset_molecule_indices(self, split: DatasetSplit) -> list[list[int]]:
+    def dataset_molecule_indices(
+        self, split: DatasetSplit, param_mols: list[Molecule] | None = None
+    ) -> list[list[int]]:
         """Return, for each dataset of a split, the indices of its molecules.
 
-        The indices refer to the molecules of `param_settings`, in the order the
-        dataset loads them.
+        The indices refer to ``param_mols`` (by default, the molecules of
+        `param_settings`), in the order the dataset loads them. Pass the molecules
+        actually used, so the indices cannot refer to a different load of the inputs.
         """
         return _resolve_dataset_molecule_indices(
-            self.param_settings.openff_molecules,
+            self.param_settings.openff_molecules if param_mols is None else param_mols,
             self._protocols_by_split()[split],
             _SPLIT_FIELD_NAMES[split],
         )
