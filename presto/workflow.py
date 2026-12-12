@@ -254,9 +254,6 @@ def get_bespoke_force_field(
         settings.testing_sampling_settings
     )
 
-    train_indices = settings.dataset_molecule_indices(DatasetSplit.TRAIN)
-    test_indices = settings.dataset_molecule_indices(DatasetSplit.TEST)
-
     path_manager = settings.get_path_manager()
     # Refuse to run if generated output from an earlier fit is still present.
     path_manager.require_clean()
@@ -278,6 +275,10 @@ def get_bespoke_force_field(
     off_mols, initial_off_ff, tensor_tops, tensor_ff = parameterise(
         settings.param_settings, device=settings.device_type
     )
+    # Resolve each dataset's molecules against the molecules just parameterised, not a
+    # separate load of the inputs, so the indices always refer to these molecules
+    train_indices = settings.dataset_molecule_indices(DatasetSplit.TRAIN, off_mols)
+    test_indices = settings.dataset_molecule_indices(DatasetSplit.TEST, off_mols)
     # Training finds each dataset's topology from the mapped SMILES it stores, which
     # sampling checks against the dataset's molecule
     topologies_by_smiles = {

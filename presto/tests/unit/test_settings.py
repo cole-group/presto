@@ -1755,6 +1755,22 @@ class TestDatasetMolecules:
         assert settings.dataset_molecule_indices(DatasetSplit.TRAIN) == [[2, 0], [1]]
         assert settings.dataset_molecule_indices(DatasetSplit.TEST) == [[1]]
 
+    def test_indices_refer_to_given_param_molecules(self):
+        """Indices are resolved against the param molecules passed in, if any."""
+        settings = self._settings(
+            "CCO",
+            "CCN",
+            "CCC",
+            training_sampling_settings=MMMDSamplingSettings(
+                molecule_input=_molecule_input("CCC", "OCC", "NCC")
+            ),
+        )
+        reordered = [Molecule.from_smiles(s) for s in ("CCN", "CCC", "CCO")]
+        assert settings.dataset_molecule_indices(DatasetSplit.TRAIN) == [[2, 0, 1]]
+        assert settings.dataset_molecule_indices(DatasetSplit.TRAIN, reordered) == [
+            [1, 2, 0]
+        ]
+
     def test_missing_training_molecule_rejected(self):
         """A molecule in no training dataset is rejected and named."""
         with pytest.raises(ValidationError, match=r"(?s)training dataset.*1: CCN"):
