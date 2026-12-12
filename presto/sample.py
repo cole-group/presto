@@ -25,6 +25,7 @@ from rich.progress import track
 
 from . import mlp, settings
 from .data_utils import (
+    check_dataset_molecule,
     create_dataset_with_uniform_weights,
     merge_weighted_datasets,
 )
@@ -1710,7 +1711,9 @@ def load_precomputed_dataset(
     Raises:
     ------
     ValueError
-        If the number of dataset paths doesn't match the number of molecules.
+        If the number of dataset paths doesn't match the number of molecules, or a
+        dataset does not hold data for its molecule with the atoms in the same order
+        (e.g. because the paths are in the wrong order).
     FileNotFoundError
         If any dataset path doesn't exist.
     """
@@ -1738,6 +1741,12 @@ def load_precomputed_dataset(
             f"Loading pre-computed dataset for molecule {mol_idx} from {dataset_path}"
         )
         loaded_dataset = datasets.load_from_disk(str(dataset_path))
+        check_dataset_molecule(
+            loaded_dataset,
+            mols[mol_idx],
+            f"The pre-computed dataset at {dataset_path} (molecule {mol_idx} of this "
+            "dataset)",
+        )
         loaded_dataset.set_format("torch", device=device)
         loaded_datasets.append(loaded_dataset)
 

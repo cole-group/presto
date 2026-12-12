@@ -29,7 +29,6 @@ from .data_utils import (
     apply_conformer_weights,
     filter_dataset_outliers,
     load_conformer_weights_fn,
-    match_dataset_to_molecule,
 )
 from .load_molecules import mapped_smiles, molecule_smiles
 from .outputs import (
@@ -40,7 +39,7 @@ from .outputs import (
     WorkflowPathManager,
 )
 from .sampling_coordinator import sample_ligands
-from .settings import PreComputedDatasetSettings, SamplingSettings, WorkflowSettings
+from .settings import SamplingSettings, WorkflowSettings
 from .train import _TRAINING_FNS_REGISTRY
 from .utils.typing import TorchDevice
 from .writers import write_scatter
@@ -111,28 +110,7 @@ def sample_datasets(
     list[list[datasets.Dataset]]
         One list per dataset, holding that dataset's data for each of its molecules,
         in the order of ``mol_indices``.
-
-    Raises:
-    ------
-    ValueError
-        If a dataset does not hold data for its molecule, with its atoms in order
-        (e.g. pre-computed datasets given in the wrong order). This is checked before
-        ``process_dataset`` is applied.
     """
-
-    def check_and_process(
-        k: int, mol_idx: int, dataset: datasets.Dataset
-    ) -> datasets.Dataset:
-        protocol = protocols[k]
-        description = f"The {split.value}_{k} data for molecule {mol_idx}"
-        if isinstance(protocol, PreComputedDatasetSettings):
-            path = protocol.dataset_paths[mol_indices[k].index(mol_idx)]
-            description += f" (pre-computed, from {path})"
-        dataset = match_dataset_to_molecule(dataset, mols[mol_idx], description)
-        if process_dataset is None:
-            return dataset
-        return process_dataset(k, mol_idx, dataset)
-
     sampled = []
     for k, (protocol, indices) in enumerate(zip(protocols, mol_indices, strict=True)):
         logger.info(f"Generating {split.value}_{k} ({protocol.sampling_protocol})")
@@ -158,7 +136,9 @@ def sample_datasets(
                     for i in indices
                 ],
                 n_processes=n_processes,
-                process_dataset=functools.partial(check_and_process, k),
+                process_dataset=None
+                if process_dataset is None
+                else functools.partial(process_dataset, k),
             )
         )
     return sampled

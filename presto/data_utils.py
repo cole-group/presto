@@ -524,34 +524,26 @@ def filter_dataset_outliers(
     return create_weighted_dataset(typing.cast(list[WeightedEntry], filtered_entries))
 
 
-def match_dataset_to_molecule(
+def check_dataset_molecule(
     dataset: datasets.Dataset, molecule: Molecule, description: str
-) -> datasets.Dataset:
+) -> None:
     """Check a dataset holds data for ``molecule``, with its atoms in the same order.
 
     Topologies are found from each entry's mapped SMILES, so every entry must store
-    ``mapped_smiles(molecule)``. An entry with a different mapped SMILES for the same
-    atoms in the same order (e.g. written by another toolkit) has its SMILES
-    replaced.
+    ``mapped_smiles(molecule)``, as data sampled by presto does.
 
     Args:
         dataset: The data for one molecule.
         molecule: The molecule the data should be for.
         description: Names the dataset in error messages, e.g. its path.
 
-    Returns:
-        The dataset, with every entry's SMILES equal to ``mapped_smiles(molecule)``.
-
     Raises:
-        ValueError: If an entry is for another molecule, or for this molecule with its
-            atoms in a different order.
+        ValueError: If an entry's SMILES is not ``mapped_smiles(molecule)``: the entry
+            is for another molecule, or for this molecule with its atoms in another
+            order or written by another tool.
     """
     expected = mapped_smiles(molecule)
-    found = set(dataset["smiles"])
-    if found == {expected}:
-        return dataset
-
-    for smiles in found - {expected}:
+    for smiles in sorted(set(dataset["smiles"]) - {expected}):
         try:
             entry_molecule = Molecule.from_mapped_smiles(
                 smiles, allow_undefined_stereo=True, toolkit_registry=RDKIT_REGISTRY
@@ -561,26 +553,17 @@ def match_dataset_to_molecule(
                 f"{description} has an entry with SMILES {smiles}, which could not be "
                 "read as a mapped SMILES."
             ) from exc
-        if mapped_smiles(entry_molecule) == expected:
-            continue
         if molecule_smiles(entry_molecule) == molecule_smiles(molecule):
             raise ValueError(
-                f"{description} is for {molecule_smiles(molecule)}, but its atoms are in "
-                "a different order from those of the molecule it is used for. Data "
-                "must have its atoms in the order of the molecule in "
-                f"param_settings.molecule_input (mapped SMILES {expected}), but has "
-                f"{smiles}."
+                f"{description} is for {molecule_smiles(molecule)}, but stores the "
+                f"mapped SMILES {smiles} rather than {expected}. Its atoms may be in a "
+                "different order from those of the molecule in "
+                "param_settings.molecule_input, or it may have been written by a tool "
+                "other than presto. Generate the data with presto, with the atoms in "
+                "the order of that molecule."
             )
         raise ValueError(
             f"{description} should hold data for {molecule_smiles(molecule)}, but has "
-            f"data for {molecule_smiles(entry_molecule)}. Check that datasets are given "
-            "in the order of their molecules."
+            f"data for {molecule_smiles(entry_molecule)}. Check that dataset_paths "
+            "are given in the order of the dataset's molecules."
         )
-
-    dataset_format = dataset.format
-    renamed = dataset.remove_columns("smiles").add_column(
-        "smiles", [expected] * len(dataset)
-    )
-    return renamed.with_format(
-        type=dataset_format["type"], **dataset_format["format_kwargs"]
-    )

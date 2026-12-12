@@ -11,6 +11,7 @@ from openff.toolkit import ForceField, Molecule
 from presto.data_utils import (
     WeightedEntry,
     apply_conformer_weights,
+    check_dataset_molecule,
     create_dataset_with_uniform_weights,
     create_weighted_dataset,
     filter_dataset_outliers,
@@ -18,7 +19,6 @@ from presto.data_utils import (
     get_weights_from_entry,
     has_weights,
     load_conformer_weights_fn,
-    match_dataset_to_molecule,
     merge_weighted_datasets,
 )
 from presto.load_molecules import load_smiles_molecules, mapped_smiles
@@ -782,7 +782,7 @@ class TestConformerWeights:
             load_conformer_weights_fn("not_a_real_module:weights")
 
 
-class TestMatchDatasetToMolecule:
+class TestCheckDatasetMolecule:
     """Tests for checking that a dataset holds data for its molecule."""
 
     @staticmethod
@@ -803,13 +803,13 @@ class TestMatchDatasetToMolecule:
         """A molecule with defined stereo."""
         return load_smiles_molecules("C[C@H](O)CC")[0]
 
-    def test_matching_dataset_unchanged(self, molecule):
-        """A dataset made from the molecule is returned as it is."""
+    def test_matching_dataset_passes(self, molecule):
+        """A dataset made from the molecule passes."""
         dataset = self._dataset(mapped_smiles(molecule), molecule.n_atoms)
-        assert match_dataset_to_molecule(dataset, molecule, "data") is dataset
+        check_dataset_molecule(dataset, molecule, "data")
 
-    def test_other_spelling_of_same_atom_order_is_rewritten(self, molecule):
-        """A different mapped SMILES for the same atom order is replaced."""
+    def test_other_spelling_of_same_atom_order_raises(self, molecule):
+        """A mapped SMILES not written by presto is rejected, even for the same order."""
         from rdkit import Chem
 
         expected = mapped_smiles(molecule)
@@ -818,13 +818,8 @@ class TestMatchDatasetToMolecule:
         other = Chem.MolToSmiles(Chem.MolFromSmiles(expected, params), rootedAtAtom=3)
         assert other != expected
         dataset = self._dataset(other, molecule.n_atoms)
-
-        result = match_dataset_to_molecule(dataset, molecule, "data")
-
-        assert result["smiles"] == [expected]
-        assert set(result.column_names) == set(dataset.column_names)
-        assert result.format["type"] == "torch"
-        assert torch.equal(result[0]["coords"], dataset[0]["coords"])
+        with pytest.raises(ValueError, match="written by a tool other than presto"):
+            check_dataset_molecule(dataset, molecule, "data")
 
     def test_different_atom_order_raises(self, molecule):
         """The same molecule with its atoms in another order is rejected."""
@@ -832,11 +827,11 @@ class TestMatchDatasetToMolecule:
         reordered = molecule.remap({i: n_atoms - 1 - i for i in range(n_atoms)})
         dataset = self._dataset(mapped_smiles(reordered), n_atoms)
         with pytest.raises(ValueError, match="different order"):
-            match_dataset_to_molecule(dataset, molecule, "data")
+            check_dataset_molecule(dataset, molecule, "data")
 
     def test_other_molecule_raises(self, molecule):
         """Data for another molecule is rejected, naming both molecules."""
         other = load_smiles_molecules("C[C@@H](O)CC")[0]
         dataset = self._dataset(mapped_smiles(other), other.n_atoms)
         with pytest.raises(ValueError, match=r"my data should hold data for C"):
-            match_dataset_to_molecule(dataset, molecule, "my data")
+            check_dataset_molecule(dataset, molecule, "my data")
